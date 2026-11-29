@@ -32,7 +32,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 ## 3. TimeWitness
 
 ```sh
-cargo install --locked --git https://github.com/Fountech-ai-Limited/timewitness --tag v0.9 timewitness-cli
+cargo install --locked --git https://github.com/luxlava/timewitness --tag v0.9 timewitness-cli
 ```
 
 This puts `timewitness` in `~/.cargo/bin`.
