@@ -159,7 +159,7 @@ fn a_receipt_travels_with_its_own_figures_under_a_bearer_and_never_its_subject()
             "--event",
             "build",
             "--repository",
-            "Fountech-ai-Limited/timewitness",
+            "luxlava/timewitness",
             "--to",
             &address,
         ],
@@ -185,7 +185,7 @@ fn a_receipt_travels_with_its_own_figures_under_a_bearer_and_never_its_subject()
         ("lower", "1788979278845210129"),
         ("upper", "1788979278999084899"),
         ("event", "build"),
-        ("repository", "Fountech-ai-Limited/timewitness"),
+        ("repository", "luxlava/timewitness"),
     ] {
         assert!(
             request.contains(&format!("\"{field}\": \"{value}\"")),

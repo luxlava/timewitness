@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Say whether the public install check installed the latest release, and passed, today.
 
-`Fountech-ai-Limited/timewitness-install-check` is a repository that is not this one. Its workflow
+`luxlava/timewitness-install-check` is a repository that is not this one. Its workflow
 asks GitHub which release is the latest, installs it with the line the README at that release gives
 a stranger, stamps a build, and checks the receipt with no token. It runs every six hours and names
 the release it installed in its job names, so this reads the answer from outside:
@@ -30,8 +30,8 @@ import re
 import subprocess
 import sys
 
-REPO = "Fountech-ai-Limited/timewitness"
-CHECK = "Fountech-ai-Limited/timewitness-install-check"
+REPO = "luxlava/timewitness"
+CHECK = "luxlava/timewitness-install-check"
 WORKFLOW = "install-check.yml"
 EVENTS = ("schedule", "workflow_dispatch")
 MAX_AGE = datetime.timedelta(hours=24)

@@ -285,7 +285,7 @@ One step in a workflow file, on a GitHub-hosted `ubuntu-latest` runner, which is
 has been run on:
 
 ```yaml
-- uses: Fountech-ai-Limited/timewitness@v0.9
+- uses: luxlava/timewitness@v0.9
   with:
     subject: dist/widget.tar.gz
 ```
@@ -313,7 +313,7 @@ reaches nothing on that list.
 
 ## Whether it still reaches the servers
 
-[![Live](https://github.com/Fountech-ai-Limited/timewitness/actions/workflows/live.yml/badge.svg)](https://github.com/Fountech-ai-Limited/timewitness/actions/workflows/live.yml)
+[![Live](https://github.com/luxlava/timewitness/actions/workflows/live.yml/badge.svg)](https://github.com/luxlava/timewitness/actions/workflows/live.yml)
 
 The badge reads the last run of `.github/workflows/live.yml`, once a day, which asks the published
 Roughtime, NTP, NTS, drand and timestamp servers and checks each answer the way the agent does. It
