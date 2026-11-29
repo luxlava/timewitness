@@ -214,9 +214,15 @@ if [ "$mode" = "self-test" ]; then
     seed_a_merge bar-dressed-as-the-button \
       "nikkai1007|76212305+nikkai1007@users.noreply.github.com|GitHub|noreply@github.com|Merge pull request #106 from Fountech-ai-Limited/a-seeded-branch <somebody@example.com>" \
       "Somebody Else <somebody@example.com>" "A merge by somebody else" two || exit 2
-    # Allowed: what the button itself writes, and the only thing this rule lets past.
+    # Refused: an owner whose name only starts the way ours does.
+    seed_a_merge outside-the-org-by-a-prefix "$nik_on_github" "$github" \
+      "Merge pull request #108 from luxlava-fork/a-seeded-branch" two || exit 2
+    # Allowed: what the button itself writes, and the only thing this rule lets past, from a
+    # branch under the owner before the move and under luxlava after it.
     seed_a_merge the-button "$nik_on_github" "$github" \
       "Merge pull request #105 from Fountech-ai-Limited/a-seeded-branch" two || exit 2
+    seed_a_merge the-button-under-luxlava "$nik_on_github" "$github" \
+      "Merge pull request #107 from luxlava/a-seeded-branch" two || exit 2
 
     # Refused: a name that holds a bar. Git refuses only `<`, `>` and a newline in a name, and until
     # 2026-09-21 rule 1 split every commit's line on bars, so each of these three set both addresses
@@ -296,7 +302,7 @@ if [ "$mode" = "self-test" ]; then
   # The near misses of the merge button and the three names that hold a bar, named by sha rather
   # than by identity, because several carry the identities an allowed commit carries and the
   # sentence would not tell them apart.
-  for seed in robot-author foreign-committer hand-written outside-the-org one-parent \
+  for seed in robot-author foreign-committer hand-written outside-the-org outside-the-org-by-a-prefix one-parent \
     bar-dressed-as-the-button bar-in-the-author-name bar-in-the-committer-name an-address-for-a-name; do
     seeded_sha="$(cat "$work/sha-$seed" 2>/dev/null)"
     if [ -z "$seeded_sha" ]; then
@@ -312,20 +318,22 @@ if [ "$mode" = "self-test" ]; then
         ;;
     esac
   done
-  # And the one shape the rule allows, which has to come back unreported or the allowance is a hole
-  # that happens to be quiet today.
-  button_sha="$(cat "$work/sha-the-button" 2>/dev/null)"
-  if [ -z "$button_sha" ]; then
-    echo "repo hygiene: the merge button seed was never planted, so nothing proved it is allowed" >&2
-    missed=1
-  else
-    case "$said" in
-      *"$button_sha"*)
-        echo "repo hygiene: the merge button's own commit was refused, $button_sha" >&2
-        missed=1
-        ;;
-    esac
-  fi
+  # And the one shape the rule allows, under either owner, which has to come back unreported or the
+  # allowance is a hole that happens to be quiet today.
+  for seed in the-button the-button-under-luxlava; do
+    button_sha="$(cat "$work/sha-$seed" 2>/dev/null)"
+    if [ -z "$button_sha" ]; then
+      echo "repo hygiene: the $seed seed was never planted, so nothing proved it is allowed" >&2
+      missed=1
+    else
+      case "$said" in
+        *"$button_sha"*)
+          echo "repo hygiene: the merge button's own commit was refused for the $seed seed, $button_sha" >&2
+          missed=1
+          ;;
+      esac
+    fi
+  done
   # And the hook's own reading of the refs a push would make, driven with seeded refs against the
   # scratch clone and told to stop after them. A branch named with a slash, or a commit no ref holds,
   # has to stop it with 1, and so does a backup ref, which anybody could list; a plain ref, a deletion
@@ -442,7 +450,9 @@ eol="$(git -c core.quotePath=false ls-files --eol)" || stop "git ls-files --eol 
 # The allowance is four conditions and every one of them has to hold: the committer is exactly
 # GitHub's own identity, the author is the one account that owns this repository or the one address
 # every other commit here carries, the commit has two parents or more, and the subject is the
-# sentence GitHub writes when it merges a pull request of this organisation's own. Anything
+# sentence GitHub writes when it merges a pull request of this organisation's own. The repository
+# moved from Fountech-ai-Limited to luxlava on 2026-11-28, and the sentence names the owner of the
+# branch, so a merge from either of the two is ours and one from any other owner is not. Anything
 # missing one of them is refused, which includes a commit that copies
 # the two identities on to work somebody wrote by hand. An identity is a string anybody with push
 # rights can write, so what this refuses is a mistake or a stranger's commit, not somebody forging
@@ -462,7 +472,7 @@ is_the_merge_button() {
     parent_count=$((parent_count + 1))
   done
   [ "$parent_count" -ge 2 ] || return 1
-  count_matching '^Merge pull request #[0-9]+ from Fountech-ai-Limited/' "$subject"
+  count_matching '^Merge pull request #[0-9]+ from (Fountech-ai-Limited|luxlava)/' "$subject"
   [ "$MATCH_COUNT" -eq 1 ]
 }
 

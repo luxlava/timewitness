@@ -18,7 +18,9 @@ archive to its line in `SHA256SUMS`. Then, where the tools are on this machine:
 - the Linux archives and the digest list are checked against their bundles with `cosign`, which
   holds the signature to this repository's release workflow and to GitHub's token issuer, and to
   nothing we hold a key for, and then the certificate cosign verified is held to the one job in that
-  workflow that signs them, so no other job's token passes for it;
+  workflow that signs them, so no other job's token passes for it. The workflow and the job are
+  named under the owner the repository had when that release was made, Fountech-ai-Limited up to
+  and including v0.9 and luxlava after it, and a release is never held to the other owner's;
 - on macOS, each macOS binary has to pass `codesign --verify --strict`, carry a Developer ID
   Application authority for our own Apple team and no other, chained to Apple's root, and be
   accepted by `spctl` as notarised;
@@ -144,7 +146,7 @@ def archive_name(tag, target):
 # key somebody could copy: the release workflow, run from main. A run started by a tag is refused,
 # because a tag's commit carries its own copy of the workflow and need never have been reviewed. The
 # tag itself is held by the archive's name and by `--version`.
-SIGNER = (r"^https://github\.com/Fountech-ai-Limited/timewitness/\.github/workflows/release\.yml"
+SIGNER = (r"^https://github\.com/luxlava/timewitness/\.github/workflows/release\.yml"
           r"@refs/heads/main$")
 
 # Which job in that run signed. Every job in a run of the release workflow from main is given the
@@ -159,6 +161,41 @@ SIGNER = (r"^https://github\.com/Fountech-ai-Limited/timewitness/\.github/workfl
 # here once, and `scripts/the-release-route-holds.py` fails while it differs from `REPO_NUMBER` there.
 LINUX_SUBJECT = "repo:luxlava@362372010/timewitness@1401363610:environment:linux-signing:ref:refs/heads/main:job_workflow_ref:luxlava/timewitness/.github/workflows/release.yml@refs/heads/main"
 OID_TOKEN_SUBJECT = "1.3.6.1.4.1.57264.1.24"
+
+# Who signed before the repository moved. It moved from Fountech-ai-Limited to luxlava on 2026-11-28,
+# after v0.9 was cut, and GitHub writes the owner of the day into the identity and into the subject.
+# So, every release up to and including v0.9 was signed under the old owner, and every release after
+# it is signed under luxlava. Each release is held to the one identity of its own side of the move
+# and never to the other's, so a run under one owner cannot pass for a release of the other. The old
+# subject names the old owner by its number, and the repository took its own number with it, so no
+# run is given this subject while the repository stays where it is; it is kept so the releases
+# already made still check, and the version is what stops it reaching any release after them.
+LAST_RELEASE_BEFORE_THE_MOVE = (0, 9, 0)
+SIGNER_BEFORE_THE_MOVE = (r"^https://github\.com/Fountech-ai-Limited/timewitness/\.github/workflows/release\.yml"
+                          r"@refs/heads/main$")
+LINUX_SUBJECT_BEFORE_THE_MOVE = "repo:Fountech-ai-Limited@110895113/timewitness@1401363610:environment:linux-signing:ref:refs/heads/main:job_workflow_ref:Fountech-ai-Limited/timewitness/.github/workflows/release.yml@refs/heads/main"
+
+
+def release_version(tag):
+    """The three numbers of a release tag, a number left out read as 0, or None for a tag that is not
+    shaped as one. A pre-release name after the numbers is read as the release it comes before, as a
+    tag the release workflow takes may carry one."""
+    found = re.fullmatch(r"v([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?(?:-[0-9A-Za-z.-]+)?", tag or "")
+    if found is None:
+        return None
+    return tuple(int(part or 0) for part in found.groups())
+
+
+def linux_signer(tag):
+    """Who may have signed the Linux archives of `tag`: the identity cosign is asked for, the subject
+    of the Linux signing job's token, and the owner they name. None for a tag this cannot place, which
+    is held to no identity and fails."""
+    version = release_version(tag)
+    if version is None:
+        return None
+    if version <= LAST_RELEASE_BEFORE_THE_MOVE:
+        return SIGNER_BEFORE_THE_MOVE, LINUX_SUBJECT_BEFORE_THE_MOVE, "Fountech-ai-Limited"
+    return SIGNER, LINUX_SUBJECT, "luxlava"
 
 
 def targets_asked(linux_only=False):
@@ -580,9 +617,10 @@ def judge_cosign(code, output):
     return code == 0 and "Verified OK" in output
 
 
-def judge_signing_job(subject):
-    """Signed in the one job that enters `linux-signing`, and in no other job of the run."""
-    return subject == LINUX_SUBJECT
+def judge_signing_job(subject, want):
+    """Signed in the one job that enters `linux-signing`, and in no other job of the run: `want` is
+    that job's subject for the release, from `linux_signer`."""
+    return subject == want
 
 
 def may_run(digest, signature):
@@ -841,16 +879,16 @@ def check_windows_binary(label, binary, pins, say, signtool_at=None):
         say("PASS", "%s: signtool verify /pa passes, signed by %s" % (label, pin(pins, "windows", "subject_common_name")))
 
 
-def check_signing_job(name, bundle, say):
+def check_signing_job(name, bundle, say, want):
     """Whether the Linux signing job made the signature cosign has just verified, said as a line
-    about `name`."""
+    about `name`. `want` is that job's subject for the release."""
     try:
         with open(bundle, encoding="utf-8") as f:
             subject = token_subject(bundle_certificate(f.read()))
     except (OSError, ValueError) as e:
         say("FAIL", "%s has a bundle whose signing job could not be read: %s" % (name, e))
         return "FAIL"
-    if judge_signing_job(subject):
+    if judge_signing_job(subject, want):
         say("PASS", "%s was signed in the job that signs the Linux archives, and in no other job" % name)
         return "PASS"
     say("FAIL", "%s was signed with a token for [%s], which is not the Linux signing job's" % (name, subject or "no subject"))
@@ -972,7 +1010,16 @@ def check(tag, work, repo=REPO, folder=None, run_binary=True, cosign=None, rehea
         name = archive_name(tag, target)
         if os_name == "linux" and name in files and name not in signed_blobs:
             signature_of[target].append("FAIL")
-    if not cosign:
+    # Who may have signed this release, by its own version. A tag that is not shaped as a release
+    # tag has nobody written down for it, so its signatures are held to nobody and fail.
+    held_to = linux_signer(tag)
+    if held_to is None and not rehearsal_key:
+        say("FAIL", "%s is not shaped as a release tag, so nobody is written down as signing it, and its Linux "
+                    "signatures are refused" % tag)
+        for name in signed_blobs:
+            if name in targets_of:
+                signature_of[targets_of[name]].append("FAIL")
+    elif not cosign:
         say("NOT RUN", "cosign is not on this machine, so the Linux signatures were not checked here")
         for name in signed_blobs:
             if name in targets_of:
@@ -983,8 +1030,9 @@ def check(tag, work, repo=REPO, folder=None, run_binary=True, cosign=None, rehea
         if rehearsal_key:
             against, signer = ["--key", rehearsal_key, "--insecure-ignore-tlog"], "the rehearsal's throwaway key"
         else:
-            against = ["--certificate-identity-regexp", SIGNER, "--certificate-oidc-issuer", ISSUER]
-            signer = "this repository's release workflow"
+            identity, subject, owner = held_to
+            against = ["--certificate-identity-regexp", identity, "--certificate-oidc-issuer", ISSUER]
+            signer = "this repository's release workflow under %s" % owner
         for name in sorted(signed_blobs):
             asked = ["verify-blob", files[name], "--bundle", files[name + BUNDLE]] + against
             code, out = cosign(asked) if callable(cosign) else run(cosign + asked)
@@ -994,7 +1042,7 @@ def check(tag, work, repo=REPO, folder=None, run_binary=True, cosign=None, rehea
             else:
                 say(state, "%s did not verify against its bundle: %s" % (name, out.strip().splitlines()[-1:] or out))
             if state == "PASS" and not rehearsal_key:
-                state = check_signing_job(name, files[name + BUNDLE], say)
+                state = check_signing_job(name, files[name + BUNDLE], say, subject)
             if name in targets_of:
                 signature_of[targets_of[name]].append(state)
     if rehearsal_key:
@@ -1171,19 +1219,28 @@ def bundle_of(certificate, kind="certificate"):
     return json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": material})
 
 
-def fulcio_elsewhere():
+def fulcio_elsewhere(name="fulcio-another-repository.pem"):
     """A real certificate from Fulcio, for another repository's release job in an environment of its
-    own: pytest's publishing job, taken from the provenance PyPI serves for pytest 9.1.1."""
-    with open(os.path.join(FIXTURES, "fulcio-another-repository.pem"), encoding="ascii") as f:
+    own: pytest's publishing job, taken from the provenance PyPI serves for pytest 9.1.1. Or, named
+    `fulcio-v0.9-linux-signing.pem`, our own Linux signing job's for v0.9, the last release before the
+    move, taken from the bundle beside its x86_64 Linux archive."""
+    with open(os.path.join(FIXTURES, name), encoding="ascii") as f:
         return base64.b64decode("".join(line for line in f.read().splitlines() if not line.startswith("-----")))
 
 
-# The token subject each job of a release run from main is given: the Linux signing job's, and the
-# ones `sign-windows` and a job in no environment would be given.
-OUR_PREFIX = LINUX_SUBJECT.split(":environment:")[0]
-OUR_SUFFIX = ":ref:refs/heads/main:job_workflow_ref:luxlava/timewitness/.github/workflows/release.yml@refs/heads/main"
-WINDOWS_SUBJECT = OUR_PREFIX + ":environment:release" + OUR_SUFFIX
-NO_ENVIRONMENT_SUBJECT = OUR_PREFIX + ":ref:refs/heads/main" + OUR_SUFFIX
+def certificate_identity(certificate):
+    """The URIs a certificate names as who it was issued to, which is where Fulcio writes the workflow
+    that ran."""
+    value = certificate_extensions(certificate)["2.5.29.17"]
+    _, start, end = der(value, 0)
+    return [value[s:e].decode("utf-8") for tag, s, e, _ in children(value, start, end) if tag == 0x86]
+
+
+# The token subject each job of a release run from main is given, from the Linux signing job's: the
+# part naming the repository, and the ones `sign-windows` and a job in no environment would be given.
+def other_jobs(linux_subject):
+    prefix, suffix = linux_subject.split(":environment:linux-signing", 1)
+    return prefix, prefix + ":environment:release" + suffix, prefix + ":ref:refs/heads/main" + suffix
 
 
 def pack(archive, binary, body, extra=None):
@@ -1272,8 +1329,19 @@ def stand_in_cosign(said, identity, issuer):
 
 # What Fulcio writes into the certificate of a run of the release workflow from main, as the stand-in
 # is told it. Written out here rather than taken from SIGNER and ISSUER, which are what is under test.
-OUR_WORKFLOW = "https://github.com/Fountech-ai-Limited/timewitness/.github/workflows/release.yml@refs/heads/main"
+# The first is what it writes now, under luxlava, and the second what it wrote up to and including
+# v0.9, under Fountech-ai-Limited, as the v0.7 to v0.9 bundles read.
+OUR_WORKFLOW = "https://github.com/luxlava/timewitness/.github/workflows/release.yml@refs/heads/main"
+OUR_WORKFLOW_BEFORE_THE_MOVE = "https://github.com/Fountech-ai-Limited/timewitness/.github/workflows/release.yml@refs/heads/main"
 GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
+
+# Each side of the move, as the self-test puts it: a release made on that side, the owner, what
+# Fulcio wrote as the identity, and the Linux signing job's subject. v0.9 is the last release before
+# the move and v0.10 the first after it, read as numbers, which as text would sort the other way.
+BOTH_OWNERS = (
+    ("v0.9", "Fountech-ai-Limited", OUR_WORKFLOW_BEFORE_THE_MOVE, LINUX_SUBJECT_BEFORE_THE_MOVE),
+    ("v0.10", "luxlava", OUR_WORKFLOW, LINUX_SUBJECT),
+)
 
 
 def write_release(dist, tag, targets, bundle, drop=()):
@@ -1298,18 +1366,18 @@ def write_release(dist, tag, targets, bundle, drop=()):
         os.remove(os.path.join(dist, name))
 
 
-def linux_bundle_check(cosign_says, rehearsal_key=None, bundle=None, identity=OUR_WORKFLOW, issuer=GITHUB_ISSUER,
-                       targets=("x86_64-unknown-linux-gnu",), drop=(), find_cosign=False, plant=None, linux_only=False,
-                       run_binary=False):
-    """check() over a folder holding a Linux archive and its bundle, or the assets of `targets`, with
-    cosign replaced by a stand-in that verifies or refuses as told and holds the check's identity
-    and issuer to the certificate's `identity` and `issuer`. The bundle holds a certificate for the
-    Linux signing job unless another is given. With `find_cosign` the check looks for cosign itself,
-    and with `plant` a function is handed the folder the assets are in first. `linux_only` and
-    `run_binary` are handed to the check as they are."""
+def linux_bundle_check(cosign_says, rehearsal_key=None, bundle=None, identity=OUR_WORKFLOW_BEFORE_THE_MOVE,
+                       issuer=GITHUB_ISSUER, targets=("x86_64-unknown-linux-gnu",), drop=(), find_cosign=False, plant=None,
+                       linux_only=False, run_binary=False, tag="v0.4"):
+    """check() over a folder holding a Linux archive and its bundle for `tag`, or the assets of
+    `targets`, with cosign replaced by a stand-in that verifies or refuses as told and holds the
+    check's identity and issuer to the certificate's `identity` and `issuer`. The bundle holds a
+    certificate for the Linux signing job before the move unless another is given, as v0.4 was
+    signed then. With `find_cosign` the check looks for cosign itself, and with `plant` a function is
+    handed the folder the assets are in first. `linux_only` and `run_binary` are handed to the check
+    as they are."""
     if bundle is None:
-        bundle = bundle_of(fulcio_shaped([LINUX_SUBJECT]))
-    tag = "v0.4"
+        bundle = bundle_of(fulcio_shaped([LINUX_SUBJECT_BEFORE_THE_MOVE]))
     work = tempfile.mkdtemp(prefix="tw-cosign-self-test-")
     try:
         dist = os.path.join(work, "dist")
@@ -1365,7 +1433,7 @@ def linux_only_said(cosign_says="verifies", host=None, version=None, linux_only=
     return results, bool(opened)
 
 
-def stand_in_preamble(identity=OUR_WORKFLOW):
+def stand_in_preamble(identity=OUR_WORKFLOW_BEFORE_THE_MOVE):
     """What to run before main() so a check run as CI runs it asks a cosign stand-in, which verifies a
     certificate whose identity is `identity`, and fails the run outright if the identities file is
     opened."""
@@ -1652,9 +1720,9 @@ def zip_header_renamed(body):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def cosign_said(results):
+def cosign_said(results, tag="v0.4"):
     """What the check said about the one Linux archive: its state, and whether a rehearsal line failed it."""
-    about = [state for state, line in results if line.startswith(archive_name("v0.4", "x86_64-unknown-linux-gnu") + " ")]
+    about = [state for state, line in results if line.startswith(archive_name(tag, "x86_64-unknown-linux-gnu") + " ")]
     return about, any(state == "FAIL" and line.startswith("REHEARSAL KEY") for state, line in results)
 
 
@@ -1857,20 +1925,32 @@ def self_test():
         expect("so a run with every other clause passing fails", verdict(said + [("PASS", "")] * 9), 1)
 
     expect("signtool, no signature", refused(judge_signtool(1, "SignTool Error: No signature found.\n", None, TEST_PINS)), True)
-    # Who signed a Linux archive, as cosign reads SIGNER: found anywhere in the certificate's
-    # identity, not only at its start, which is why it is anchored at both ends.
-    base = OUR_WORKFLOW[:-len("heads/main")]
-    expect("signed by a run started by this tag", bool(re.search(SIGNER, base + "tags/v0.4")), False)
-    expect("signed by a run from main", bool(re.search(SIGNER, OUR_WORKFLOW)), True)
-    expect("signed by another tag's run", bool(re.search(SIGNER, base + "tags/v0.4.1")), False)
-    expect("signed by a run from a branch", bool(re.search(SIGNER, base + "heads/other")), False)
-    expect("signed by a run from a branch whose name starts main", bool(re.search(SIGNER, OUR_WORKFLOW + "-next")), False)
-    expect("signed by another workflow", bool(re.search(SIGNER, base.replace("release.yml", "ci.yml") + "heads/main")), False)
-    expect("signed by the same workflow of another owner",
-           bool(re.search(SIGNER, OUR_WORKFLOW.replace("Fountech-ai-Limited/", "someone-else/"))), False)
-    expect("signed by the same workflow of another repository of ours",
-           bool(re.search(SIGNER, OUR_WORKFLOW.replace("/timewitness/", "/timewitness-fork/"))), False)
-    expect("our workflow's address inside another one", bool(re.search(SIGNER, "https://example.com/" + OUR_WORKFLOW)), False)
+    # Who signed a Linux archive, as cosign reads the identity a release is held to: found anywhere
+    # in the certificate's identity, not only at its start, which is why each is anchored at both
+    # ends. Asked on each side of the move, of the identity a release on that side is held to.
+    for tag_of, owner, workflow, _ in BOTH_OWNERS:
+        held = linux_signer(tag_of)[0]
+        base = workflow[:-len("heads/main")]
+
+        def found(identity):
+            return bool(re.search(held, identity))
+
+        def named(what):
+            return "%s, under %s: %s" % (tag_of, owner, what)
+
+        expect(named("signed by a run started by this tag"), found(base + "tags/" + tag_of), False)
+        expect(named("signed by a run from main"), found(workflow), True)
+        expect(named("signed by another tag's run"), found(base + "tags/v0.4.1"), False)
+        expect(named("signed by a run from a branch"), found(base + "heads/other"), False)
+        expect(named("signed by a run from a branch whose name starts main"), found(workflow + "-next"), False)
+        expect(named("signed by another workflow"), found(base.replace("release.yml", "ci.yml") + "heads/main"), False)
+        expect(named("signed by the same workflow of another owner"), found(workflow.replace(owner + "/", "someone-else/")), False)
+        expect(named("signed by the same workflow of another repository of ours"),
+               found(workflow.replace("/timewitness/", "/timewitness-fork/")), False)
+        expect(named("our workflow's address inside another one"), found("https://example.com/" + workflow), False)
+    expect("v0.9 is not held to the workflow under luxlava", bool(re.search(linux_signer("v0.9")[0], OUR_WORKFLOW)), False)
+    expect("v0.10 is not held to the workflow under Fountech-ai-Limited",
+           bool(re.search(linux_signer("v0.10")[0], OUR_WORKFLOW_BEFORE_THE_MOVE)), False)
     expect("cosign passes", judge_cosign(0, "Verified OK\n"), True)
     expect("cosign refuses", judge_cosign(1, "Error: none of the expected identities matched\n"), False)
     expect("a Linux archive cosign verifies, signed in the Linux signing job, passes",
@@ -1878,16 +1958,55 @@ def self_test():
     expect("a Linux archive cosign refuses fails", cosign_said(linux_bundle_check("refuses")), (["FAIL"], False))
 
     # What the check asks cosign to hold a signature to. Each certificate here is one Fulcio would
-    # issue and cosign would verify against a looser question, and only the first is ours.
-    def signed_as(identity, issuer=GITHUB_ISSUER):
-        return cosign_said(linux_bundle_check("verifies", identity=identity, issuer=issuer))[0]
+    # issue and cosign would verify against a looser question, and only the first on each side of the
+    # move is ours.
+    def signed_as(identity, issuer=GITHUB_ISSUER, tag_of="v0.4", subject=LINUX_SUBJECT_BEFORE_THE_MOVE):
+        return cosign_said(linux_bundle_check("verifies", identity=identity, issuer=issuer, tag=tag_of,
+                                              bundle=bundle_of(fulcio_shaped([subject]))), tag_of)[0]
 
-    expect("our release workflow from main, by GitHub's issuer", signed_as(OUR_WORKFLOW), ["PASS", "PASS"])
-    expect("the same workflow in another owner's repository",
-           signed_as(OUR_WORKFLOW.replace("Fountech-ai-Limited/", "someone-else/")), ["FAIL"])
-    expect("the same workflow in another repository", signed_as(OUR_WORKFLOW.replace("/timewitness/", "/other/")), ["FAIL"])
-    expect("our workflow's address inside another identity", signed_as("https://example.com/" + OUR_WORKFLOW), ["FAIL"])
-    expect("our workflow, from an issuer other than GitHub's", signed_as(OUR_WORKFLOW, "https://accounts.example.com"), ["FAIL"])
+    for tag_of, owner, workflow, subject in BOTH_OWNERS:
+        def on_this_side(identity, issuer=GITHUB_ISSUER):
+            return signed_as(identity, issuer, tag_of, subject)
+
+        def named(what):
+            return "%s, under %s: %s" % (tag_of, owner, what)
+
+        expect(named("our release workflow from main, by GitHub's issuer"), on_this_side(workflow), ["PASS", "PASS"])
+        expect(named("the same workflow in another owner's repository"),
+               on_this_side(workflow.replace(owner + "/", "someone-else/")), ["FAIL"])
+        expect(named("the same workflow in another repository"), on_this_side(workflow.replace("/timewitness/", "/other/")),
+               ["FAIL"])
+        expect(named("our workflow's address inside another identity"), on_this_side("https://example.com/" + workflow), ["FAIL"])
+        expect(named("our workflow, from an issuer other than GitHub's"), on_this_side(workflow, "https://accounts.example.com"),
+               ["FAIL"])
+
+    # Each release is held to its own side of the move and never to the other's. A run under either
+    # owner, whole as Fulcio would write it, is refused for a release from the other side; and so is
+    # each half of it on its own, so the identity and the job's subject are each held by the release.
+    (old_tag, _, old_workflow, old_subject), (new_tag, _, new_workflow, new_subject) = BOTH_OWNERS
+    expect("v0.9, signed by a run under luxlava", signed_as(new_workflow, tag_of=old_tag, subject=new_subject), ["FAIL"])
+    expect("v0.10, signed by a run under Fountech-ai-Limited", signed_as(old_workflow, tag_of=new_tag, subject=old_subject),
+           ["FAIL"])
+    expect("v0.9, luxlava's workflow with the old Linux signing job's subject",
+           signed_as(new_workflow, tag_of=old_tag, subject=old_subject), ["FAIL"])
+    expect("v0.9, the old workflow with luxlava's Linux signing job's subject",
+           signed_as(old_workflow, tag_of=old_tag, subject=new_subject), ["PASS", "FAIL"])
+    expect("v0.10, luxlava's workflow with the old Linux signing job's subject",
+           signed_as(new_workflow, tag_of=new_tag, subject=old_subject), ["PASS", "FAIL"])
+    expect("v0.10, the old workflow with luxlava's Linux signing job's subject",
+           signed_as(old_workflow, tag_of=new_tag, subject=new_subject), ["FAIL"])
+
+    # Which side of the move a tag is on, read as numbers, and the tags that are on neither.
+    for tag_of, owner in (("v0", "Fountech-ai-Limited"), ("v0.4", "Fountech-ai-Limited"), ("v0.8.3", "Fountech-ai-Limited"),
+                          ("v0.9", "Fountech-ai-Limited"), ("v0.9-rc.1", "Fountech-ai-Limited"), ("v0.9.1", "luxlava"),
+                          ("v0.10", "luxlava"), ("v0.10-rc.1", "luxlava"), ("v0.10.0", "luxlava"), ("v1", "luxlava")):
+        expect("%s is signed under %s" % (tag_of, owner), (linux_signer(tag_of) or (None, None, None))[2], owner)
+    for tag_of in ("main", "latest", "0.10", "v0.10.", "v0.1.2.3", "v.10", "V0.10", "v0.10 ", "v0.10\n", ""):
+        expect("%r is held to nobody" % tag_of, linux_signer(tag_of), None)
+    said = linux_bundle_check("verifies", identity=new_workflow, bundle=bundle_of(fulcio_shaped([new_subject])), tag="next")
+    expect("a tag that is not a release tag fails, signed as luxlava signs",
+           (verdict(said), [state for state, line in said if "not shaped as a release tag" in line]), (1, ["FAIL"]))
+    expect("and nothing about it passes", [line for state, line in said if state == "PASS" and "signed by" in line], [])
 
     # A release missing anything a stranger needs is refused by name, whatever else passes.
     whole = list(TARGETS)
@@ -1984,52 +2103,6 @@ def self_test():
     shutil.rmtree(empty, ignore_errors=True)
     expect("whatever this starts on Windows is told not to look in the working folder", told, ["1", "1"])
 
-    # Which job signed. cosign holds a bundle to the workflow and the ref, which every job in the run
-    # shares, so each of these is a certificate it would verify, and only the first is ours.
-    def job_said(subjects=None, bundle=None):
-        if bundle is None:
-            bundle = bundle_of(fulcio_shaped(subjects))
-        return cosign_said(linux_bundle_check("verifies", bundle=bundle))[0]
-
-    expect("the Linux signing job's token", job_said([LINUX_SUBJECT]), ["PASS", "PASS"])
-    expect("sign-windows' token, which cosign's identity alone accepts", job_said([WINDOWS_SUBJECT]), ["PASS", "FAIL"])
-    expect("a token from a job in no environment", job_said([NO_ENVIRONMENT_SUBJECT]), ["PASS", "FAIL"])
-    expect("the Linux signing environment in a repository of the same name made again",
-           job_said([OUR_PREFIX.rsplit("@", 1)[0] + "@9999999999:environment:linux-signing"]), ["PASS", "FAIL"])
-    expect("the Linux signing environment under the default subject",
-           job_said(["repo:Fountech-ai-Limited/timewitness:environment:linux-signing"]), ["PASS", "FAIL"])
-    expect("the Linux signing environment, naming no ref and no workflow",
-           job_said([OUR_PREFIX + ":environment:linux-signing"]), ["PASS", "FAIL"])
-    expect("the Linux signing environment, from another workflow",
-           job_said([LINUX_SUBJECT.replace("/release.yml@", "/other.yml@")]), ["PASS", "FAIL"])
-    expect("a certificate naming no token subject", job_said([]), ["PASS", "FAIL"])
-    expect("a certificate naming ours and sign-windows'", job_said([LINUX_SUBJECT, WINDOWS_SUBJECT]), ["PASS", "FAIL"])
-    expect("a certificate naming ours twice", job_said([LINUX_SUBJECT, LINUX_SUBJECT]), ["PASS", "FAIL"])
-    expect("ours, in a certificate chain rather than a certificate",
-           job_said(bundle=bundle_of(fulcio_shaped([LINUX_SUBJECT]), "x509CertificateChain")), ["PASS", "PASS"])
-    expect("ours, beside sign-windows' in a chain",
-           job_said(bundle=json.dumps({"mediaType": BUNDLE_TYPE + ".v0.3+json", "verificationMaterial": {
-               "certificate": {"rawBytes": base64.b64encode(fulcio_shaped([LINUX_SUBJECT])).decode()},
-               "x509CertificateChain": {"certificates": [{"rawBytes": base64.b64encode(fulcio_shaped([WINDOWS_SUBJECT])).decode()}]}}})),
-           ["PASS", "FAIL"])
-    expect("a bundle signed with a key and no certificate", job_said(bundle=bundle_of(b"", "key")), ["PASS", "FAIL"])
-    expect("a bundle that is not one", job_said(bundle="{}"), ["PASS", "FAIL"])
-
-    # One file for two readers: cosign reads a file that is not a bundle as its older bundle, from
-    # `cert` and the keys beside it, whatever their case, and the check reads `verificationMaterial`.
-    windows_der = fulcio_shaped([WINDOWS_SUBJECT])
-    windows_pem = "-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n" % base64.b64encode(windows_der).decode()
-    ours_bundle = json.loads(bundle_of(fulcio_shaped([LINUX_SUBJECT])))
-    older = {"base64Signature": "c2lnbmF0dXJl", "cert": base64.b64encode(windows_pem.encode()).decode(), "rekorBundle": {}}
-    expect("sign-windows' certificate for cosign beside ours for the check", job_said(bundle=json.dumps(dict(ours_bundle, **older))),
-           ["PASS", "FAIL"])
-    expect("the same, its keys spelt in another case", job_said(bundle=json.dumps(dict(ours_bundle, Cert=older["cert"],
-           BASE64SIGNATURE=older["base64Signature"]))), ["PASS", "FAIL"])
-    expect("ours beside an older bundle's certificate alone", job_said(bundle=json.dumps(dict(ours_bundle, cert=older["cert"]))),
-           ["PASS", "FAIL"])
-    expect("ours with no media type", job_said(bundle=json.dumps({"verificationMaterial": ours_bundle["verificationMaterial"]})),
-           ["PASS", "FAIL"])
-
     # The subject extension read as Fulcio writes it: one UTF8String, inside an OCTET STRING.
     def subject_in(value):
         extension = der_of(0x30, oid_der(OID_TOKEN_SUBJECT) + value)
@@ -2040,18 +2113,94 @@ def self_test():
                      + der_of(0x30, b"") + der_of(0x30, b"") + der_of(0x30, b"") + extensions)
         return bundle_of(der_of(0x30, tbs + algorithm + der_of(0x03, b"\x00")))
 
-    expect("the subject as Fulcio writes it", job_said(bundle=subject_in(der_of(0x04, der_of(0x0C, LINUX_SUBJECT.encode())))),
-           ["PASS", "PASS"])
-    expect("the subject as another kind of string", job_said(bundle=subject_in(der_of(0x04, der_of(0x13, LINUX_SUBJECT.encode())))),
-           ["PASS", "FAIL"])
-    expect("the subject with bytes after it", job_said(bundle=subject_in(der_of(0x04, der_of(0x0C, LINUX_SUBJECT.encode()) + b"\x00"))),
-           ["PASS", "FAIL"])
-    expect("the subject's extension holding something other than an OCTET STRING",
-           job_said(bundle=subject_in(der_of(0x30, der_of(0x0C, LINUX_SUBJECT.encode())))), ["PASS", "FAIL"])
-    expect("a certificate with bytes after it", job_said(bundle=bundle_of(fulcio_shaped([LINUX_SUBJECT]) + b"\x00")), ["PASS", "FAIL"])
     real = fulcio_elsewhere()
     expect("the subject read out of a real Fulcio certificate", token_subject(real), "repo:pytest-dev/pytest:environment:deploy")
-    expect("a real Fulcio certificate for another repository's release job", job_said(bundle=bundle_of(real)), ["PASS", "FAIL"])
+
+    # The identity and the subject written down for the releases before the move, held to what
+    # Fulcio really wrote for v0.9: so they are read off a release, and not only off this file.
+    v09 = fulcio_elsewhere("fulcio-v0.9-linux-signing.pem")
+    expect("v0.9's certificate names our release workflow under Fountech-ai-Limited",
+           certificate_identity(v09), [OUR_WORKFLOW_BEFORE_THE_MOVE])
+    expect("which the identity for v0.9 holds", bool(re.search(linux_signer("v0.9")[0], certificate_identity(v09)[0])), True)
+    expect("v0.9's certificate names the Linux signing job's subject written down for it",
+           token_subject(v09), linux_signer("v0.9")[1])
+
+    def v09_said(tag_of):
+        said = linux_bundle_check("verifies", bundle=bundle_of(v09), identity=certificate_identity(v09)[0], tag=tag_of)
+        return cosign_said(said, tag_of)[0]
+
+    expect("v0.9's real certificate passes for v0.9", v09_said("v0.9"), ["PASS", "PASS"])
+    expect("and for v0.8.3, signed under the same owner", v09_said("v0.8.3"), ["PASS", "PASS"])
+    expect("and not for v0.10, after the move", v09_said("v0.10"), ["FAIL"])
+    expect("nor for v0.9.1", v09_said("v0.9.1"), ["FAIL"])
+
+    # Which job signed. cosign holds a bundle to the workflow and the ref, which every job in the run
+    # shares, so each of these is a certificate it would verify, and only the first is ours. Asked on
+    # each side of the move, of a release on that side signed by a run under that owner.
+    for tag_of, owner, workflow, ours in BOTH_OWNERS:
+        prefix, windows, no_environment = other_jobs(ours)
+
+        def job_said(subjects=None, bundle=None):
+            if bundle is None:
+                bundle = bundle_of(fulcio_shaped(subjects))
+            return cosign_said(linux_bundle_check("verifies", bundle=bundle, identity=workflow, tag=tag_of), tag_of)[0]
+
+        def named(what):
+            return "%s, under %s: %s" % (tag_of, owner, what)
+
+        expect(named("the Linux signing job's token"), job_said([ours]), ["PASS", "PASS"])
+        expect(named("sign-windows' token, which cosign's identity alone accepts"), job_said([windows]), ["PASS", "FAIL"])
+        expect(named("a token from a job in no environment"), job_said([no_environment]), ["PASS", "FAIL"])
+        expect(named("the Linux signing environment in a repository of the same name made again"),
+               job_said([prefix.rsplit("@", 1)[0] + "@9999999999:environment:linux-signing"]), ["PASS", "FAIL"])
+        expect(named("the Linux signing environment under the default subject"),
+               job_said(["repo:%s/timewitness:environment:linux-signing" % owner]), ["PASS", "FAIL"])
+        expect(named("the Linux signing environment, naming no ref and no workflow"),
+               job_said([prefix + ":environment:linux-signing"]), ["PASS", "FAIL"])
+        expect(named("the Linux signing environment, from another workflow"),
+               job_said([ours.replace("/release.yml@", "/other.yml@")]), ["PASS", "FAIL"])
+        expect(named("the Linux signing job of the same repository under another owner"),
+               job_said([ours.replace(owner + "@", "someone-else@").replace(owner + "/", "someone-else/")]), ["PASS", "FAIL"])
+        expect(named("a certificate naming no token subject"), job_said([]), ["PASS", "FAIL"])
+        expect(named("a certificate naming ours and sign-windows'"), job_said([ours, windows]), ["PASS", "FAIL"])
+        expect(named("a certificate naming ours twice"), job_said([ours, ours]), ["PASS", "FAIL"])
+        expect(named("ours, in a certificate chain rather than a certificate"),
+               job_said(bundle=bundle_of(fulcio_shaped([ours]), "x509CertificateChain")), ["PASS", "PASS"])
+        expect(named("ours, beside sign-windows' in a chain"),
+               job_said(bundle=json.dumps({"mediaType": BUNDLE_TYPE + ".v0.3+json", "verificationMaterial": {
+                   "certificate": {"rawBytes": base64.b64encode(fulcio_shaped([ours])).decode()},
+                   "x509CertificateChain": {"certificates": [{"rawBytes": base64.b64encode(fulcio_shaped([windows])).decode()}]}}})),
+               ["PASS", "FAIL"])
+        expect(named("a bundle signed with a key and no certificate"), job_said(bundle=bundle_of(b"", "key")), ["PASS", "FAIL"])
+        expect(named("a bundle that is not one"), job_said(bundle="{}"), ["PASS", "FAIL"])
+
+        # One file for two readers: cosign reads a file that is not a bundle as its older bundle, from
+        # `cert` and the keys beside it, whatever their case, and the check reads `verificationMaterial`.
+        windows_der = fulcio_shaped([windows])
+        windows_pem = "-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n" % base64.b64encode(windows_der).decode()
+        ours_bundle = json.loads(bundle_of(fulcio_shaped([ours])))
+        older = {"base64Signature": "c2lnbmF0dXJl", "cert": base64.b64encode(windows_pem.encode()).decode(), "rekorBundle": {}}
+        expect(named("sign-windows' certificate for cosign beside ours for the check"),
+               job_said(bundle=json.dumps(dict(ours_bundle, **older))), ["PASS", "FAIL"])
+        expect(named("the same, its keys spelt in another case"), job_said(bundle=json.dumps(dict(ours_bundle, Cert=older["cert"],
+               BASE64SIGNATURE=older["base64Signature"]))), ["PASS", "FAIL"])
+        expect(named("ours beside an older bundle's certificate alone"),
+               job_said(bundle=json.dumps(dict(ours_bundle, cert=older["cert"]))), ["PASS", "FAIL"])
+        expect(named("ours with no media type"),
+               job_said(bundle=json.dumps({"verificationMaterial": ours_bundle["verificationMaterial"]})), ["PASS", "FAIL"])
+
+        expect(named("the subject as Fulcio writes it"), job_said(bundle=subject_in(der_of(0x04, der_of(0x0C, ours.encode())))),
+               ["PASS", "PASS"])
+        expect(named("the subject as another kind of string"),
+               job_said(bundle=subject_in(der_of(0x04, der_of(0x13, ours.encode())))), ["PASS", "FAIL"])
+        expect(named("the subject with bytes after it"),
+               job_said(bundle=subject_in(der_of(0x04, der_of(0x0C, ours.encode()) + b"\x00"))), ["PASS", "FAIL"])
+        expect(named("the subject's extension holding something other than an OCTET STRING"),
+               job_said(bundle=subject_in(der_of(0x30, der_of(0x0C, ours.encode())))), ["PASS", "FAIL"])
+        expect(named("a certificate with bytes after it"), job_said(bundle=bundle_of(fulcio_shaped([ours]) + b"\x00")),
+               ["PASS", "FAIL"])
+        expect(named("a real Fulcio certificate for another repository's release job"), job_said(bundle=bundle_of(real)),
+               ["PASS", "FAIL"])
     expect("a rehearsal key the archive verifies against still fails the check",
            cosign_said(linux_bundle_check("verifies", rehearsal_key="cosign.pub")), (["PASS"], True))
     expect("a rehearsal key the archive does not verify against fails it twice",
@@ -2094,8 +2243,8 @@ def self_test():
            [line for state, line in said if any(t in line for t in others) and (state == "PASS" or " signed by" in line)], [])
     expect("and the last line names them as not checked", all(t in summary(0, said, True) for t in others), True)
 
-    def linux_only_verdict(**given):
-        said, opened = linux_only_said(host=linux, version="timewitness v0.4", **given)
+    def linux_only_verdict(tag="v0.4", **given):
+        said, opened = linux_only_said(host=linux, version="timewitness " + tag, tag=tag, **given)
         return verdict(said), opened
 
     aarch64 = archive_name("v0.4", "aarch64-unknown-linux-gnu")
@@ -2105,10 +2254,21 @@ def self_test():
     expect("Linux alone, the digest list with no signature beside it", linux_only_verdict(drop=(SUMS + BUNDLE,)), (1, False))
     expect("Linux alone, a Linux archive missing", linux_only_verdict(drop=(aarch64, aarch64 + BUNDLE)), (1, False))
     expect("Linux alone, signatures cosign refuses", linux_only_verdict(cosign_says="refuses"), (1, False))
-    expect("Linux alone, signed by the same workflow in another owner's repository",
-           linux_only_verdict(identity=OUR_WORKFLOW.replace("Fountech-ai-Limited/", "someone-else/")), (1, False))
-    expect("Linux alone, signed with sign-windows' token", linux_only_verdict(bundle=bundle_of(fulcio_shaped([WINDOWS_SUBJECT]))),
-           (1, False))
+    # On each side of the move: signed by its own owner's run passes, and signed by the same workflow
+    # under another owner, by sign-windows' token, or by a run under the other owner, does not.
+    for (tag_of, owner, workflow, ours), (_, _, their_workflow, theirs) in zip(BOTH_OWNERS, BOTH_OWNERS[::-1]):
+        def named(what):
+            return "Linux alone, %s under %s: %s" % (tag_of, owner, what)
+
+        expect(named("signed in its own owner's Linux signing job"),
+               linux_only_verdict(tag_of, identity=workflow, bundle=bundle_of(fulcio_shaped([ours]))), (0, False))
+        expect(named("signed by the same workflow in another owner's repository"),
+               linux_only_verdict(tag_of, identity=workflow.replace(owner + "/", "someone-else/"),
+                                  bundle=bundle_of(fulcio_shaped([ours]))), (1, False))
+        expect(named("signed with sign-windows' token"),
+               linux_only_verdict(tag_of, identity=workflow, bundle=bundle_of(fulcio_shaped([other_jobs(ours)[1]]))), (1, False))
+        expect(named("signed by a run under the other owner"),
+               linux_only_verdict(tag_of, identity=their_workflow, bundle=bundle_of(fulcio_shaped([theirs]))), (1, False))
     expect("Linux alone, signed in another repository's release job", linux_only_verdict(bundle=bundle_of(fulcio_elsewhere())),
            (1, False))
     expect("Linux alone, signed with a rehearsal's key", linux_only_verdict(rehearsal_key="cosign.pub"), (1, False))
@@ -2165,7 +2325,7 @@ def self_test():
         whole_dist, short_dist = os.path.join(exits, "whole"), os.path.join(exits, "short")
         for dist, drop in ((whole_dist, ()), (short_dist, (archive_name(tag, "x86_64-pc-windows-msvc"),))):
             os.makedirs(dist)
-            write_release(dist, tag, TARGETS, bundle_of(fulcio_shaped([LINUX_SUBJECT])), drop=drop)
+            write_release(dist, tag, TARGETS, bundle_of(fulcio_shaped([LINUX_SUBJECT_BEFORE_THE_MOVE])), drop=drop)
         code, out = as_run(["--release", tag, "--dist", short_dist, "--no-run"])
         expect("a release missing an archive exits 1, and says which",
                (code, "FAIL: missing from the release: " + archive_name(tag, "x86_64-pc-windows-msvc") in out), (1, True))
@@ -2191,8 +2351,8 @@ def self_test():
         # Linux alone, as CI runs it. One release carrying the Linux archives signed in the Linux
         # signing job, the same with one signature taken away, and the same signed by somebody else.
         linux_dist, unsigned_dist, foreign_dist = (os.path.join(exits, n) for n in ("linux", "unsigned", "foreign"))
-        for dist, bundle, drop in ((linux_dist, fulcio_shaped([LINUX_SUBJECT]), ()),
-                                   (unsigned_dist, fulcio_shaped([LINUX_SUBJECT]),
+        for dist, bundle, drop in ((linux_dist, fulcio_shaped([LINUX_SUBJECT_BEFORE_THE_MOVE]), ()),
+                                   (unsigned_dist, fulcio_shaped([LINUX_SUBJECT_BEFORE_THE_MOVE]),
                                     (archive_name(tag, "x86_64-unknown-linux-gnu") + BUNDLE,)),
                                    (foreign_dist, fulcio_elsewhere(), ())):
             os.makedirs(dist)
@@ -2215,6 +2375,27 @@ def self_test():
         code, out = as_run(["--release", tag, "--dist", linux_dist, "--no-run"], stand_in_preamble())
         expect("the whole check on a release carrying Linux alone exits 1, having read the identities",
                (code, "OPENED" in out), (1, True))
+
+        # A release after the move, signed in the Linux signing job under luxlava, as CI runs the check
+        # on it; the same run's signatures on releases from before the move; and a run under the old
+        # owner on a release after it.
+        for name, tag_of, workflow, subject in (("after", "v0.10", OUR_WORKFLOW, LINUX_SUBJECT),
+                                                ("claimed-before", "v0.9", OUR_WORKFLOW, LINUX_SUBJECT),
+                                                ("claimed-long-before", "v0.8.3", OUR_WORKFLOW, LINUX_SUBJECT),
+                                                ("old-owner-after", "v0.10", OUR_WORKFLOW_BEFORE_THE_MOVE,
+                                                 LINUX_SUBJECT_BEFORE_THE_MOVE)):
+            dist = os.path.join(exits, name)
+            os.makedirs(dist)
+            write_release(dist, tag_of, LINUX_TARGETS, bundle_of(fulcio_shaped([subject])))
+            code, out = as_run(["--release", tag_of, "--dist", dist, "--no-run", "--linux-only"], stand_in_preamble(workflow))
+            last = (out.strip().splitlines() or [""])[-1]
+            if name == "after":
+                expect("v0.10, signed in the Linux signing job under luxlava, exits 0 with --linux-only",
+                       (code, last.startswith("PASS for Linux alone: "),
+                        "signed by this repository's release workflow under luxlava" in out), (0, True, True))
+            else:
+                expect("%s, signed by a run under the other owner, exits 1 with --linux-only" % tag_of,
+                       (code, "did not verify against its bundle" in out, "PASS for Linux alone" in out), (1, True, False))
         for given in (["--pins"], ["--binary", os.path.join(exits, "timewitness")]):
             code, out = as_run(given + ["--linux-only"])
             expect("--linux-only with %s is refused" % given[0], code, 2)
@@ -2229,7 +2410,8 @@ def self_test():
     print("self-test: every shape judged as it should be; refused among them another team's Developer ID, "
           "a Windows binary signed by another publisher, one signed with our name by another issuer, one "
           "signed by another customer of our own issuer, a certificate other than the one signtool verified, "
-          "a Linux archive signed with the Windows signing job's token, and a check with an identity unset; "
+          "a Linux archive signed with the Windows signing job's token or by a run under the owner from the other "
+          "side of the repository's move, and a check with an identity unset; "
           "no binary the check refused is run; and a release carrying Linux alone passes for Linux without the "
           "identities being read, and never with a Linux archive unsigned or signed by somebody else")
     if problems:
