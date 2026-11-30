@@ -18,7 +18,12 @@ permissions:
 jobs:
   check:
     name: build, lint and test
-    runs-on: ubuntu-latest
+    # Our own runner, because every hosted minute bills, and this job is most of them. A pull request
+    # from a fork stays on a hosted runner: this repository is public, and code nobody here has read
+    # does not run on a machine of ours. That line is in the fork's own copy of this file, so it is
+    # not the guard. The guard is the setting that holds every outside contributor's run until
+    # somebody here approves it, and this line is what an unchanged fork gets once approved.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux", "ci-big-tw"]') }}
     # A normal run takes about 38 minutes. One that hangs is stopped at an hour rather than six.
     timeout-minutes: 60
     steps:
@@ -385,7 +390,8 @@ jobs:
     # own job, because it is several hundred thousand runs of the verifier and the rest of the checks
     # need not wait for it.
     name: every bit of every receipt, with no network
-    runs-on: ubuntu-latest
+    # On our own runner, and a fork's pull request on a hosted one, for the reason the job above gives.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux", "ci-big-tw"]') }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
