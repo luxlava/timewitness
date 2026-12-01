@@ -149,4 +149,4 @@ jobs:
         run: |
           python3 scripts/checks-come-from-our-own-runs.py --self-test
           python3 scripts/checks-come-from-our-own-runs.py --repo "$GITHUB_REPOSITORY" --ref main
-          python3 scripts/checks-come-from-our-own-runs.py --repo Fountech-ai-Limited/timewitness-install-check --ref main
+          python3 scripts/checks-come-from-our-own-runs.py --repo luxlava/timewitness-install-check --ref main

@@ -152,7 +152,7 @@ const SEEDS = [
   { rule: "a connection", body: "<script>new EventSource(where);</script>" },
   { rule: "import", style: '@import "fonts.css";' },
   { rule: "src", body: '<script src="verifier.js"></script>' },
-  { rule: "href", body: '<a href="https://github.com/Fountech-ai-Limited/timewitness">source</a>' },
+  { rule: "href", body: '<a href="https://github.com/luxlava/timewitness">source</a>' },
   { rule: "an element that loads", body: '<link rel="stylesheet" href="a.css">' },
   { rule: "an element that loads", body: "<iframe></iframe>" },
   { rule: "a form that sends", body: '<form action="/keys" method="post"></form>' },

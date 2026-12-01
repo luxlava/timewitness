@@ -1,0 +1,49 @@
+name: Words
+
+# What GitHub holds and the tree does not: a pull request's title and body, and the refs anybody
+# with access can list. Neither is in a commit, so the build never reads them, and a title edited
+# after the last push would otherwise wait for the next push to be read, or never be read at all.
+# So this runs on every change to a pull request's text as well as on every push, and it reads with
+# scripts/no-internal-reference.py, the same file CI runs over the tree and the history.
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: words-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  words:
+    name: nothing it shows names how the work is organised
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: The check still refuses what it is for
+        run: python3 scripts/no-internal-reference.py --self-test
+
+      - name: Nor does its pull request, or a ref anyone can list
+        # A copy of somebody's working branch under refs/backup/ is refused by name, wherever it was
+        # pushed from. The text is handed over through the environment and written to a file, so
+        # nothing in it is ever read as part of a command. The refs are read through origin, which
+        # the checkout left able to read this repository and nothing more.
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          status=0
+          if [ "$EVENT" = pull_request ]; then
+            printf '%s\n\n%s\n' "$TITLE" "$BODY" > "$RUNNER_TEMP/pull-request.txt"
+            python3 scripts/no-internal-reference.py --message "$RUNNER_TEMP/pull-request.txt" || status=$?
+          fi
+          python3 scripts/no-internal-reference.py --refs origin || status=$?
+          exit "$status"

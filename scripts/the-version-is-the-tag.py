@@ -40,7 +40,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PUBLIC = "https://github.com/Fountech-ai-Limited/timewitness.git"
+PUBLIC = "https://github.com/luxlava/timewitness.git"
 
 # A release tag here is `v` and two or three numbers, perhaps with a pre-release after a hyphen.
 # `v0` is a release too, cut before this spelling was settled, and it is read as a tag like any
