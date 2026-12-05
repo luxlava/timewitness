@@ -725,8 +725,9 @@ def plain_name(entry):
 def unpack(archive, into, limit=ARCHIVE_LIMIT):
     """The binary out of a release archive, written into `into` under its own name. An archive is
     opened before any signature in it has been read, and a stranger's `tar` or unzip takes out
-    everything in it, so the archive has to hold the binary, LICENSE and NOTICE and nothing else: each
-    a plain file at the top, once, after `./` and case are taken off, since a case-blind file system
+    everything in it, so the archive has to hold the binary, LICENSE, NOTICE and THIRD-PARTY-NOTICES.html
+    and nothing else: each a plain file at the top, once, after `./` and case are taken off, since a
+    case-blind file system
     keeps whichever of two spellings comes last. Only the binary is taken out here, so no name or link
     in the archive can reach outside `into`, whatever this Python's defaults."""
     os.makedirs(into, exist_ok=True)
@@ -748,8 +749,9 @@ def unpack(archive, into, limit=ARCHIVE_LIMIT):
         if odd:
             raise CouldNotRun("%s holds %s, which is not a plain name at the top of the archive" % (where, ", ".join(odd)))
         names = sorted(str(plain_name(entry)) for entry, _, _, _ in entries)
-        if names != sorted([name, "license", "notice"]):
-            raise CouldNotRun("%s holds [%s], and a release archive holds %s, LICENSE and NOTICE and nothing else"
+        if names != sorted([name, "license", "notice", "third-party-notices.html"]):
+            raise CouldNotRun("%s holds [%s], and a release archive holds %s, LICENSE, NOTICE and "
+                              "THIRD-PARTY-NOTICES.html and nothing else"
                               % (where, ", ".join(entry for entry, _, _, _ in entries), name))
         for entry, regular, size, _ in entries:
             if not regular:
@@ -1244,10 +1246,11 @@ def other_jobs(linux_subject):
 
 
 def pack(archive, binary, body, extra=None):
-    """A release archive at `archive` holding `binary` with `body`, LICENSE and NOTICE, as the release
+    """A release archive at `archive` holding `binary` with `body` and its three notices, as the release
     workflow packs one, or the entries `extra` gives instead: each a name and a body, or a name and
     ("link", target) for a link."""
-    entries = extra if extra is not None else [(binary, body), ("LICENSE", b"licence\n"), ("NOTICE", b"notice\n")]
+    entries = extra if extra is not None else [(binary, body), ("LICENSE", b"licence\n"), ("NOTICE", b"notice\n"),
+                                                    ("THIRD-PARTY-NOTICES.html", b"notices\n")]
     if archive.endswith(".zip"):
         with zipfile.ZipFile(archive, "w") as z:
             for name, data in entries:
@@ -1706,7 +1709,8 @@ def zip_header_renamed(body):
     work = tempfile.mkdtemp(prefix="tw-zip-header-self-test-")
     try:
         archive = os.path.join(work, "a.zip")
-        pack(archive, None, None, extra=[("timewitness.exe", body), ("LICENSE", b"l\n"), ("NOTICE", b"n\n")])
+        pack(archive, None, None, extra=[("timewitness.exe", body), ("LICENSE", b"l\n"), ("NOTICE", b"n\n"),
+                                           ("THIRD-PARTY-NOTICES.html", b"t\n")])
         with open(archive, "rb") as f:
             raw = f.read()
         with open(archive, "wb") as f:
@@ -2034,15 +2038,18 @@ def self_test():
            [(state, "codesign --verify refuses it" in line) for state, line in refused_verify][:1], [("FAIL", True)])
     expect("the macOS tools are named where macOS keeps them", (CODESIGN, SPCTL), ("/usr/bin/codesign", "/usr/sbin/spctl"))
 
-    # The binary taken out of an archive: the archive holds it, LICENSE and NOTICE, each once, each a
-    # plain file, however spelt; and nothing is written anywhere but the binary.
+    # The binary taken out of an archive: the archive holds it, LICENSE, NOTICE and the third-party
+    # notices, each once, each a plain file, however spelt; and nothing is written anywhere but the binary.
     body = b"#!/bin/sh\necho timewitness v0.4\n"
-    notices = [("LICENSE", b"l\n"), ("NOTICE", b"n\n")]
+    notices = [("LICENSE", b"l\n"), ("NOTICE", b"n\n"), ("THIRD-PARTY-NOTICES.html", b"t\n")]
     expect("a zip naming its LICENSE one way in its directory and another in front of the file",
            zip_header_renamed(body), "refused")
-    expect("an archive holding the binary and its two notices", unpacked([("timewitness", body)] + notices), ("timewitness", []))
-    expect("the same, each name led by ./", unpacked([("./timewitness", body), ("./LICENSE", b"l\n"), ("./NOTICE", b"n\n")]),
+    expect("an archive holding the binary and its three notices", unpacked([("timewitness", body)] + notices), ("timewitness", []))
+    expect("the same, each name led by ./", unpacked([("./timewitness", body), ("./LICENSE", b"l\n"), ("./NOTICE", b"n\n"),
+                                                      ("./THIRD-PARTY-NOTICES.html", b"t\n")]),
            ("timewitness", []))
+    expect("an archive holding LICENSE and NOTICE and not the third-party notices, as v0.9's did",
+           unpacked([("timewitness", body)] + notices[:2]), ("refused", []))
     expect("an archive whose binary is a link to another entry", unpacked([("timewitness", ("link", "LICENSE"))] + notices),
            ("refused", []))
     expect("an archive holding the binary twice", unpacked([("timewitness", body), ("timewitness", body)] + notices), ("refused", []))
@@ -2050,11 +2057,11 @@ def self_test():
            unpacked([("timewitness", body), ("./timewitness", b"other\n")] + notices), ("refused", []))
     expect("an archive with an entry that climbs out of the folder",
            unpacked([("timewitness", body), ("../escaped", b"x\n")] + notices), ("refused", []))
-    expect("an archive with a file beside the three", unpacked([("timewitness", body), ("install.sh", b"x\n")] + notices), ("refused", []))
+    expect("an archive with a file beside the four", unpacked([("timewitness", body), ("install.sh", b"x\n")] + notices), ("refused", []))
     expect("an archive without its notices", unpacked([("timewitness", body)]), ("refused", []))
     expect("an archive whose binary is larger than a release binary is",
            unpacked([("timewitness", body)] + notices, limit=len(body) - 1), ("refused", []))
-    expect("a zip holding the binary and its two notices", unpacked([("timewitness.exe", body)] + notices, ".zip"),
+    expect("a zip holding the binary and its three notices", unpacked([("timewitness.exe", body)] + notices, ".zip"),
            ("timewitness.exe", []))
     expect("a zip holding the binary as timewitness.exe and TIMEWITNESS.EXE",
            unpacked([("timewitness.exe", body), ("TIMEWITNESS.EXE", b"other\n")] + notices, ".zip"), ("refused", []))

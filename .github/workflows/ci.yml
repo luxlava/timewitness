@@ -361,10 +361,14 @@ jobs:
       - name: Dependency licences and sources
         run: bash scripts/check-licences.sh
 
-      # The notices a host serves beside the verifier page, held to the module's graph as this commit
-      # pins it. A lockfile change that moves them fails here until the file is written again.
-      - name: The third-party notices are the module's own
-        run: bash scripts/third-party-notices.sh --check
+      # The notices a host serves beside the verifier page, and the ones every release archive carries
+      # beside the binary, each held to its own graph as this commit pins it. A lockfile change that
+      # moves them fails here until the files are written again, and so does a licence text that names
+      # no holder of its own.
+      - name: The third-party notices are the module's and the binary's own
+        run: |
+          python3 scripts/the-notices-name-their-holders.py --self-test
+          bash scripts/third-party-notices.sh --check
 
   every-bit:
     # Acceptance item A-01 on the binary a consumer runs: every single-bit change to every committed

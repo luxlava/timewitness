@@ -1270,7 +1270,7 @@ BUILD_JOB_SHA256 = "b44da45c3865a5050c0eb69aabc72da0caa1373ac6356b9812234804ac2d
 BUILD_STEPS_SHA256 = ("6876f534463c307acb266ddc2ba2dcd0265c7ddc2e720ffa2888004ace55bda2",
                       "72d98c8080e8567d51a76e82dfbb6176b054d1923618c286593fe0e5fd17a399",
                       "e6a3f0ebd17971ba67e8c41d6cd91c4469b2de2060072cbc213d62fc22ea8862",
-                      "34cee6800f1cbff4e2d1a30695f1fd6f966dea676fb37ea3cd65f9ce514a69a5",
+                      "879f44c3bc907cd64bcd14ee0689d0a422579d54a5617853a842e6df6e9a62a0",
                       "07694b94e18068199798a651cbdc19f12dc2aa91498f38cad367dc6ef014cdb7",
                       "2c1aa3c4af4f78ef2df0c8a5dad22ec10316d6c6883c7c4f90303da3dc2cb557")
 CHECKOUT = "actions/checkout@"
@@ -1295,9 +1295,9 @@ DOWNLOADS = {
     "publish": [{"name": "asset-linux", "path": "from/linux"}, {"name": "asset-macos", "path": "from/macos"},
                 {"name": "asset-windows", "path": "from/windows"}],
 }
-HOLD_STEPS_SHA256 = {"sign-macos": "48f99632390016606bca51fb2171d6cb72807823b48a20a16d53bd30ff25d2a3",
-                     "sign-windows": "744831f76eb765768c1f6ad714964964cd02cc1d6ebb05afb15cb03c5d9e4cab",
-                     "pack-linux": "4b0d92cd9b63ff2f9d882a81f3e1ed6fb763a0d5332ed596e8bf34e45a35e86d",
+HOLD_STEPS_SHA256 = {"sign-macos": "e9f8334732e944c239f8d97121a9c409c6d49dc4387e702767fb3c0d6398e0bf",
+                     "sign-windows": "a6427b0a47b42d822395814b27b4a40d02b4534855a4ecb755bbae9268dcd48e",
+                     "pack-linux": "d64d8bf1db523e21c29cecf73c4aa5a0a1cff307f5a0522c06f24c6e0cee932a",
                      "publish": "96ad0dfa3146a1894cf9491d9e1ed410ba5118fca433f3babe97bdac8346c304"}
 HOLDING_ENV = {
     "sign-macos": {"TARGETS": "x86_64-apple-darwin aarch64-apple-darwin",
