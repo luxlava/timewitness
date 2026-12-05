@@ -398,7 +398,7 @@ step "The guard that reads the served page is still running" bash scripts/wire-g
 step "Every version and format label is read off what it labels" bash -c "python3 scripts/the-version-is-the-tag.py --self-test && python3 scripts/the-version-is-the-tag.py && python3 scripts/the-format-labels-are-the-receipts.py --self-test && python3 scripts/the-format-labels-are-the-receipts.py"
 step "Dependency advisories" bash scripts/check-advisories.sh
 step "Dependency licences and sources" bash scripts/check-licences.sh
-step "The third-party notices are the module's own" bash scripts/third-party-notices.sh --check
+step "The third-party notices are the module's and the binary's own" bash -c "python3 scripts/the-notices-name-their-holders.py --self-test && bash scripts/third-party-notices.sh --check"
 
 if [ ${#failed[@]} -ne 0 ]; then
   echo >&2
