@@ -52,7 +52,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGE = "verifier-page/page.html"
 WRITER = "scripts/action-provenance.py"
 STAMPER = "scripts/action-stamp.sh"
-CHECK = "Fountech-ai-Limited/timewitness-install-check"
+CHECK = "luxlava/timewitness-install-check"
 DATA = os.path.join(ROOT, "crates", "verify", "tests", "data")
 
 # A format named as a number written into the page: "format v0", "format version 1", "receipt-v0".

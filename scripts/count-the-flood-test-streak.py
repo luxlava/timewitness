@@ -32,7 +32,7 @@ import subprocess
 import tempfile
 import sys
 
-REPO = "Fountech-ai-Limited/timewitness"
+REPO = "luxlava/timewitness"
 WORKFLOW = "CI"
 BRANCH = "main"
 STEP = "Tests"

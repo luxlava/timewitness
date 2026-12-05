@@ -266,7 +266,7 @@ pub fn systemd_unit(service: &Service) -> String {
     format!(
         "[Unit]\n\
          Description=TimeWitness agent, which measures this machine's clock and never sets it\n\
-         Documentation=https://github.com/Fountech-ai-Limited/timewitness\n\
+         Documentation=https://github.com/luxlava/timewitness\n\
          Wants=network-online.target\n\
          After=network-online.target\n\
          StartLimitIntervalSec=600\n\
