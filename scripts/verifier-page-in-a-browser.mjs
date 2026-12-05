@@ -34,7 +34,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const POLICY = /<meta http-equiv="Content-Security-Policy" content="[^"]*">\n/;
 const SEED =
   '<script>globalThis["fe" + "tch"]("data:,x").then(() => { document.title = "the fetch went through"; }, () => { document.title = "the fetch was refused"; });</script>';
-const MODULE_CAME_UP = "kilobytes of WebAssembly";
+// The line the module writes once it is running, read off the element it fills. The words alone
+// are in the page's own script as well, so a page whose module never came up still carried them, and
+// a run where it had not come up yet read as one where the policy refused it.
+const MODULE_CAME_UP = /<p id="build">This page carries the verifier as \d+ kilobytes of WebAssembly and needs nothing else\.<\/p>/;
+// Headless Chrome can hand back the document before a module this size has compiled, since the
+// compile runs outside the time it is told to wait. So the page under the policy is opened up to
+// this many times in all while its module has not come up. A policy that refuses the module refuses
+// it every time.
+const TRIES = 3;
 // The line under the form, which the page fills from the module's own list of the formats it reads.
 const FORMATS_READ = /<p class="detail" id="formats">The checking code in this page reads receipt formats? (v\d+(?: and v\d+)*)\.<\/p>/;
 
@@ -113,12 +121,15 @@ try {
   const seeded = page.replace("</body>", `${SEED}\n</body>`);
   if (seeded === page) throw new Error("the seed found nowhere to go in the page");
 
-  const under = rendered(browser, seeded, work, "under-the-policy");
+  let under = rendered(browser, seeded, work, "under-the-policy-1");
+  for (let i = 2; i <= TRIES && !MODULE_CAME_UP.test(under.dom); i += 1) {
+    under = rendered(browser, seeded, work, `under-the-policy-${i}`);
+  }
   if (under.title !== "the fetch was refused") {
     problems.push(`under the policy the seeded fetch was not refused: the title reads "${under.title}"`);
   }
-  if (!under.dom.includes(MODULE_CAME_UP)) {
-    problems.push("under the policy the page's own module did not come up, so the policy is refusing the page as well as the network");
+  if (!MODULE_CAME_UP.test(under.dom)) {
+    problems.push(`under the policy the page's own module did not come up in ${TRIES} tries, so the policy is refusing the page as well as the network`);
   }
   const formats = under.dom.match(FORMATS_READ);
   if (formats) {
@@ -133,10 +144,10 @@ try {
   }
 } catch (e) {
   console.error(`the browser could not be driven at the page: ${e.message}`);
-  rmSync(work, { recursive: true, force: true });
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.exit(2);
 }
-rmSync(work, { recursive: true, force: true });
+rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
 if (problems.length > 0) {
   for (const p of problems) console.error("  " + p);
