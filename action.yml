@@ -138,7 +138,9 @@ inputs:
       whatever the repository is, and with false it never does. What is sent is the receipt alone,
       which carries the hash of the file it stamps and never the file. A publish that fails is a
       warning and never fails the job: the receipt is already written, and it checks the same with
-      the free verifier whether or not it has a page.
+      the free verifier whether or not it has a page. A TIMEWITNESS_PUBLISH_TOKEN set in the
+      workflow's environment is sent with it as a bearer and never printed; without one, nothing but
+      the receipt is sent.
     required: false
     default: auto
 

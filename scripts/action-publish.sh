@@ -22,6 +22,11 @@
 # page by the sha-256 of the bytes it was sent, so this takes that hash itself and prints the page
 # only where the answer names that one. Nothing the app sends back is echoed into the log or the
 # summary, so an answer cannot write a workflow command or a line of markdown into either.
+#
+# **A token, where the workflow sets one.** A TIMEWITNESS_PUBLISH_TOKEN in the workflow's environment
+# is sent as a bearer, so the app can tell its owners' own checks from anybody's publish. It goes
+# from a file only this step can read, never on curl's command line, and is never printed. Without
+# it nothing is sent but the receipt, as before.
 
 set -uo pipefail
 
@@ -78,7 +83,12 @@ publish_receipt() {
     b64=$(base64 -w 0 < "$receipt" 2>/dev/null || base64 < "$receipt" | tr -d '\n')
     printf '{"receipt":"%s"}' "$b64" > "$work/body"
 
-    status=$(curl -sS --max-time 30 -o "$work/answer" -w '%{http_code}' \
+    local auth=()
+    if [ -n "${TIMEWITNESS_PUBLISH_TOKEN:-}" ]; then
+        (umask 077 && printf 'authorization: Bearer %s\n' "$TIMEWITNESS_PUBLISH_TOKEN" > "$work/auth")
+        auth=(-H "@$work/auth")
+    fi
+    status=$(curl -sS --max-time 30 -o "$work/answer" -w '%{http_code}' ${auth[@]+"${auth[@]}"} \
         -H 'content-type: application/json' --data-binary "@$work/body" "$url" 2>"$work/error")
     if [ $? -ne 0 ]; then
         echo "::warning title=TimeWitness::The app could not be reached, so the receipt was not given a page. It is written and unaffected, and this job carries on."
@@ -139,6 +149,7 @@ while [ $# -gt 0 ]; do
     case "${1}" in
         -o) out="${2}"; shift ;;
         --data-binary) body="${2#@}"; shift ;;
+        -H) case "${2}" in @*) cat "${2#@}" >> "$FAKE_HEADERS" ;; *) printf '%s\n' "${2}" >> "$FAKE_HEADERS" ;; esac; shift ;;
     esac
     shift
 done
@@ -155,10 +166,10 @@ EOF
         shift 3
         summary="$scratch/summary"
         : > "$summary"
-        rm -f "$scratch/seen"
-        out=$(env -u TW_PUBLISH -u TW_VISIBILITY -u TW_PRIVATE -u TIMEWITNESS_RECEIPTS_URL \
+        rm -f "$scratch/seen" "$scratch/headers"
+        out=$(env -u TW_PUBLISH -u TW_VISIBILITY -u TW_PRIVATE -u TIMEWITNESS_RECEIPTS_URL -u TIMEWITNESS_PUBLISH_TOKEN \
             PATH="$scratch/bin:$PATH" TW_RECEIPT="$receipt" GITHUB_STEP_SUMMARY="$summary" \
-            FAKE_SEEN="$scratch/seen" "$@" bash "${0}")
+            FAKE_SEEN="$scratch/seen" FAKE_HEADERS="$scratch/headers" "$@" bash "${0}")
         local code=$?
         local summary_text
         summary_text=$(cat "$summary")
@@ -192,6 +203,29 @@ EOF
         echo "self-test: a public repository: the body sent is not the receipt alone" >&2
         fails=$((fails + 1))
     fi
+    local bearers read_status
+    bearers=$(grep -ci '^authorization:' "$scratch/headers"); read_status=$?
+    if [ "$read_status" -gt 1 ]; then
+        echo "self-test: a public repository: the headers sent could not be read" >&2
+        fails=$((fails + 1))
+    elif [ "$bearers" != 0 ]; then
+        echo "self-test: a public repository: a bearer was sent with no token set" >&2
+        fails=$((fails + 1))
+    fi
+    case_of "a token set by the workflow" yes "the receipt's page is" \
+        TW_PUBLISH=auto TW_VISIBILITY=public FAKE_STATUS=201 FAKE_ANSWER="$good" TIMEWITNESS_PUBLISH_TOKEN=a-token-for-the-test
+    local bearer
+    bearer=$(grep -i '^authorization:' "$scratch/headers"); read_status=$?
+    if [ "$read_status" -gt 1 ]; then
+        echo "self-test: a token set by the workflow: the headers sent could not be read" >&2
+        fails=$((fails + 1))
+    elif [ "$bearer" != "authorization: Bearer a-token-for-the-test" ]; then
+        echo "self-test: a token set by the workflow: it was not sent as the one bearer" >&2
+        fails=$((fails + 1))
+    fi
+    case "$out$(cat "$summary")" in
+        *a-token-for-the-test*) echo "self-test: a token set by the workflow: it was printed" >&2; fails=$((fails + 1)) ;;
+    esac
     case_of "one published before" yes "the receipt's page is" \
         TW_PUBLISH=auto TW_VISIBILITY=public FAKE_STATUS=200 FAKE_ANSWER="$good"
     case_of "an event that says only that it is not private" yes "the receipt's page is" \
@@ -230,7 +264,7 @@ EOF
         echo "self-test: $fails failed" >&2
         return 1
     fi
-    echo "self-test: fourteen cases, each answered as it should be, and none failed the job"
+    echo "self-test: fifteen cases, each answered as it should be, and none failed the job"
     return 0
 }
 
