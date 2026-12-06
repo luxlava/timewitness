@@ -509,8 +509,9 @@ fn a_kept_copy_holds_the_served_log_to_it_through_the_command_line() {
     assert_eq!(run.status.code(), Some(2));
 }
 
-/// The committed server entries are the servers `deploy/roughtime/` stands up, and the one agent
-/// entry is the key our own receipts are signed with, and nothing else.
+/// The committed server entries are the servers `deploy/roughtime/` stands up, and the two agent
+/// entries are the key our own receipts are signed with and the key of the no-account stamper on
+/// app.timewitness.dev, and nothing else.
 #[test]
 fn every_committed_entry_names_a_server_this_repository_deploys() {
     let committed = read(&entries());
@@ -518,8 +519,8 @@ fn every_committed_entry_names_a_server_this_repository_deploys() {
         committed.head.is_none(),
         "the committed file is the log with no head; a head is signed at build and served, never committed"
     );
-    assert_eq!(committed.entries.len(), 3);
-    assert_eq!(committed.agent_entries(), 1);
+    assert_eq!(committed.entries.len(), 4);
+    assert_eq!(committed.agent_entries(), 2);
 
     for entry in &committed.entries {
         if entry.role == Role::Agent {
