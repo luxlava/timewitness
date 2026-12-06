@@ -184,8 +184,9 @@ impl Resident {
 /// name to a reading taken afterwards, and it does not until it has measured the clock again.
 ///
 /// A platform that keeps only one counter cannot tell the two apart. The jump is real either way, so
-/// the model refuses either way, and the resume generation is not raised, because saying the machine
-/// resumed would be saying something that was not measured.
+/// the model refuses either way, and it throws away what it measured before the jump, because the
+/// jump may have been a sleep the counter never saw. The resume generation is not raised, because
+/// saying the machine resumed would be saying something that was not measured.
 pub fn note_interruptions(model: &mut ClockModel, seen: Interruptions, notes: &mut Vec<String>) {
     if let Some(away) = seen.suspended {
         model.note_resume();
@@ -196,16 +197,20 @@ pub fn note_interruptions(model: &mut ClockModel, seen: Interruptions, notes: &m
         ));
     }
     if let Some(moved) = seen.clock_moved {
-        model.note_system_clock_step(moved);
         let by = moved as f64 / 1_000_000.0;
-        notes.push(if seen.attributed {
-            format!("something other than this agent moved this machine's clock by {by:.3} ms")
+        if seen.attributed {
+            model.note_system_clock_step(moved);
+            notes.push(format!(
+                "something other than this agent moved this machine's clock by {by:.3} ms"
+            ));
         } else {
-            format!(
+            model.note_unexplained_jump(moved);
+            notes.push(format!(
                 "this machine's timekeeping jumped by {by:.3} ms and this platform keeps no second \
-                 counter to say whether it slept or was set"
-            )
-        });
+                 counter to say whether it slept or was set, so everything measured before it was \
+                 thrown away"
+            ));
+        }
     }
 }
 

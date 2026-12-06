@@ -132,6 +132,48 @@ fn a_clock_moved_by_something_else_refuses_until_it_has_measured_again() {
 }
 
 #[test]
+fn a_jump_nobody_can_explain_throws_away_what_was_measured_and_claims_no_resume() {
+    // A platform with one counter cannot tell a sleep from a step, so it gets the sleep's handling
+    // of the samples and the step's account of what happened.
+    let (mut model, clock, world) = synchronised();
+    let before = model.generations();
+    let one_source_short = common::arithmetic_policy().min_sources - 1;
+
+    let moved: Nanos = 600 * NANOS_PER_SEC;
+    model.note_unexplained_jump(moved);
+
+    let refusal = model
+        .read()
+        .expect_err("a jump refuses until the clock is measured again");
+    assert_eq!(refusal.validity, Validity::SystemClockStepped { by: moved });
+    assert_eq!(model.generations(), before, "nothing measured a resume");
+
+    // The same two sources short of a round that `a_sleep_throws_away_everything_measured_before_it`
+    // uses. Had the windows survived there would be enough.
+    clock.advance_seconds(1);
+    for (i, path) in common::four_honest_sources().iter().take(2).enumerate() {
+        clock.advance((i as u64 + 1) * 1_000_000);
+        model.ingest(&world.exchange(path, clock.now()));
+    }
+    assert_eq!(
+        model.synchronise(),
+        Validity::InsufficientSources {
+            present: 2,
+            required: one_source_short + 1
+        },
+        "the samples taken before the jump have to be gone, not merely ignored"
+    );
+
+    // And a full round brings it back.
+    clock.advance_seconds(1);
+    assert_eq!(
+        poll_and_synchronise(&mut model, &world, &clock),
+        Validity::Valid
+    );
+    assert!(model.read().is_ok());
+}
+
+#[test]
 fn a_step_does_not_raise_the_resume_generation() {
     // The two are told apart in the receipt, so telling them apart has to survive the wiring. A
     // machine whose clock was set is not a machine that slept, and a verifier reading a raised

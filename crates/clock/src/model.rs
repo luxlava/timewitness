@@ -321,6 +321,15 @@ impl ClockModel {
     pub fn note_resume(&mut self) {
         self.generations.resume = self.generations.resume.saturating_add(1);
         self.suspended_since_sync = true;
+        self.forget_what_was_measured();
+    }
+
+    /// Throw away every sample and every point of the fitted line.
+    ///
+    /// The previous synchronisation is kept, so a receipt can still say what it was, but nothing
+    /// reads from it: both callers set a flag that refuses until a new round has replaced it, and a
+    /// new round can only be built from what is measured from here on.
+    fn forget_what_was_measured(&mut self) {
         for w in self.windows.values_mut() {
             w.clear();
         }
@@ -342,6 +351,25 @@ impl ClockModel {
     ///
     /// Detecting the step belongs to the platform layer; acting on it belongs here.
     pub fn note_system_clock_step(&mut self, by: Nanos) {
+        self.stepped_since_sync = Some(by);
+    }
+
+    /// Record that the machine's timekeeping jumped and this platform cannot say why.
+    ///
+    /// A platform that keeps only one counter sees the system clock move against it and cannot tell
+    /// a sleep from a clock being set. Handled as a step, a sleep keeps every sample taken before
+    /// it, and on a counter that stopped while the machine was away none of those samples was aged
+    /// over the sleep. The first synchronisation after waking can then build its interval from them
+    /// and stand behind an interval that is out by however long the machine slept. Handled as a
+    /// sleep, a step costs one more poll. Only one of those mistakes is safe to make.
+    ///
+    /// So everything measured before the jump is thrown away, as it is for a sleep, and the model
+    /// refuses until it has measured the clock again. The interval it then signs is built only from
+    /// exchanges taken after the jump, so whatever the sleep did to the local clock is inside the
+    /// offset those exchanges measure. The resume generation is not raised, because a resume is not
+    /// what was measured, and the refusal names the jump it saw.
+    pub fn note_unexplained_jump(&mut self, by: Nanos) {
+        self.forget_what_was_measured();
         self.stepped_since_sync = Some(by);
     }
 
