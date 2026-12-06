@@ -109,7 +109,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-REPO = "Fountech-ai-Limited/timewitness"
+REPO = "luxlava/timewitness"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PINS = os.path.join(HERE, "signing-identities.json")
 FIXTURES = os.path.join(HERE, "signing-fixtures")

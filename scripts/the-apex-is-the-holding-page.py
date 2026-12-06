@@ -45,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The limitation list a stranger can read while the site carries no copy. The holding page's own
 # content file names the same address, `content/holding.json` in the site repository.
-LIST = 'https://github.com/Fountech-ai-Limited/timewitness/blob/main/docs/what-timewitness-cannot-prove.md'
+LIST = 'https://github.com/luxlava/timewitness/blob/main/docs/what-timewitness-cannot-prove.md'
 
 # Elements that never hold children, so they never go on the stack of open elements.
 VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source',
