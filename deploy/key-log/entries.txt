@@ -30,3 +30,7 @@ entry server 709f1f17443f3827c695bf71dadf92db31cf8f6b501a36f1ab2dea5e02aedb4c 17
 # cannot be accounted for, so it is not named here: an entry cannot be taken back, and one for that
 # key would vouch for anything signed with it.
 entry agent 77a1c78c43c0b1ec55456c54f3abb82473a9f8c98fdaad8886d34cc924238f8a 1790267170000000000 - agent of ours, signing our own receipts from 2026-09-24
+#
+# The agent key of the no-account stamper on app.timewitness.dev, which belongs to no organisation. Its
+# window opens when it was first entered in the app's own key log (key_log seq 16), before any host held it.
+entry agent a2dfe58292ac6e354ab308135792e6c02fe91c24fec8cb4e12bf669620cb7178 1796548111177000000 - agent of ours, the app.timewitness.dev no-account stamper, from 2026-12-06
