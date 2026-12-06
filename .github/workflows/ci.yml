@@ -272,6 +272,14 @@ jobs:
           python3 scripts/our-servers.py --no-site
           python3 scripts/our-servers.py --self-test
 
+      - name: Every image our servers are built from is named by digest
+        # The Roughtime server's image holds its long-term key, and a tag is a name its publisher can
+        # point at other bytes on any day. The second run is the check backwards, one seed per rule
+        # and the real Dockerfile with each of its digests taken off in turn.
+        run: |
+          python3 scripts/images-are-pinned.py
+          python3 scripts/images-are-pinned.py --self-test
+
       - name: No surface sells precision or prices a receipt
         # Full precision for everybody, and never a price per receipt. The same rules read the site
         # in the other repository. The two runs below it are this one backwards, and pass only if it
