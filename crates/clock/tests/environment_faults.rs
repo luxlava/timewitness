@@ -13,6 +13,7 @@ mod common;
 use common::World;
 use timewitness_clock::model::ClockModel;
 use timewitness_clock::monotonic::TestClock;
+use timewitness_clock::sample::RejectedExchange;
 use timewitness_clock::MonotonicClock;
 use timewitness_core::time::{Nanos, NANOS_PER_SEC};
 use timewitness_core::{MonotonicNanos, Validity};
@@ -171,6 +172,35 @@ fn a_jump_nobody_can_explain_throws_away_what_was_measured_and_claims_no_resume(
         Validity::Valid
     );
     assert!(model.read().is_ok());
+}
+
+#[test]
+fn an_exchange_that_left_before_a_sleep_is_refused_after_it() {
+    // A poll is handed in after it is done, so an exchange can leave before the sleep and arrive
+    // after the model has been told of it. Emptying the windows would only make room for it.
+    for interrupt in [
+        (|m: &mut ClockModel| m.note_resume()) as fn(&mut ClockModel),
+        |m: &mut ClockModel| m.note_unexplained_jump(600 * NANOS_PER_SEC),
+    ] {
+        let (mut model, clock, world) = synchronised();
+        let path = &common::four_honest_sources()[0];
+        let left = clock.now();
+        clock.advance(1_000_000);
+        interrupt(&mut model);
+        assert_eq!(
+            model.ingest(&world.exchange(path, left)),
+            Some(RejectedExchange::BeforeTheLastInterruption)
+        );
+        assert_eq!(model.ingest(&world.exchange(path, clock.now())), None);
+    }
+
+    // An attributed step leaves the samples alone, so it leaves this alone as well.
+    let (mut model, clock, world) = synchronised();
+    let path = &common::four_honest_sources()[0];
+    let left = clock.now();
+    clock.advance(1_000_000);
+    model.note_system_clock_step(NANOS_PER_SEC);
+    assert_eq!(model.ingest(&world.exchange(path, left)), None);
 }
 
 #[test]

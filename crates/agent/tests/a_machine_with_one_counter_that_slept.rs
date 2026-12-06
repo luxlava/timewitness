@@ -22,8 +22,8 @@ use timewitness_clock::monotonic::{MonotonicClock, TestClock};
 use timewitness_clock::Policy;
 use timewitness_core::time::{Nanos, NANOS_PER_MILLI, NANOS_PER_SEC};
 use timewitness_core::{
-    LeapIndicator, MonotonicNanos, Operator, SmearPolicy, SourceId, SourceKind, Stamp, Timescale,
-    UnixNanos, Validity,
+    LeapIndicator, MonotonicNanos, Operator, Refusal, SmearPolicy, SourceId, SourceKind, Stamp,
+    Timescale, UnixNanos, Validity,
 };
 use timewitness_platform::Marks;
 use timewitness_sources::Exchange;
@@ -126,6 +126,16 @@ fn a_round(at: MonotonicNanos, ahead: Nanos, round_trip: Nanos) -> Vec<Exchange>
 
 /// A resident agent on a one-counter machine, synchronised over a quick path and then put to sleep.
 fn an_agent_that_slept() -> (Resident, Arc<TestClock>, OneCounter) {
+    let (resident, clock, machine) = an_agent_awake();
+    // Away for ten minutes. The counter the agent stamps from barely moved, which is exactly why the
+    // model cannot see this for itself.
+    machine.sleep_for(AWAY);
+    clock.advance(NANOS_PER_MILLI as u64);
+    (resident, clock, machine)
+}
+
+/// The same agent before it sleeps.
+fn an_agent_awake() -> (Resident, Arc<TestClock>, OneCounter) {
     let clock = Arc::new(TestClock::starting_at(MONO_ORIGIN));
     let machine = OneCounter::awake();
     let mut resident = Resident::new(
@@ -147,12 +157,18 @@ fn an_agent_that_slept() -> (Resident, Arc<TestClock>, OneCounter) {
         .read()
         .expect("the model was fine before the sleep");
     assert_contains_the_truth(&before, &machine);
-
-    // Away for ten minutes. The counter the agent stamps from barely moved, which is exactly why the
-    // model cannot see this for itself.
-    machine.sleep_for(AWAY);
-    clock.advance(NANOS_PER_MILLI as u64);
     (resident, clock, machine)
+}
+
+/// A reading either refuses, and says the clock jumped, or contains the time it was taken at.
+fn refuses_or_holds(read: Result<Stamp, Refusal>, machine: &OneCounter) {
+    match read {
+        Ok(stamp) => assert_contains_the_truth(&stamp, machine),
+        Err(refusal) => assert!(
+            matches!(refusal.validity, Validity::SystemClockStepped { .. }),
+            "the refusal has to be the jump and not something else: {refusal:?}"
+        ),
+    }
 }
 
 fn assert_contains_the_truth(stamp: &Stamp, machine: &OneCounter) {
@@ -181,9 +197,55 @@ fn a_first_round_after_waking_that_heard_nobody_does_not_sign_from_before_the_sl
     resident.take(&[]);
     clock.advance(NANOS_PER_MILLI as u64);
 
-    if let Ok(stamp) = resident.read() {
-        assert_contains_the_truth(&stamp, &machine);
-    }
+    refuses_or_holds(resident.read(), &machine);
+}
+
+#[test]
+fn a_round_polled_before_the_sleep_and_handed_in_after_it_is_not_used() {
+    // A poll runs outside the agent's lock and is handed in when it is done, so the machine can
+    // sleep between the two. The round then describes the clock before the sleep and arrives after
+    // it, into windows the sleep has just emptied.
+    let (mut resident, clock, machine) = an_agent_awake();
+    let round = a_round(clock.now(), 0, 10 * NANOS_PER_MILLI);
+    clock.advance(20 * NANOS_PER_MILLI as u64);
+    machine.sleep_for(AWAY);
+    clock.advance(NANOS_PER_MILLI as u64);
+
+    resident.take(&round);
+    clock.advance(NANOS_PER_MILLI as u64);
+    refuses_or_holds(resident.read(), &machine);
+}
+
+#[test]
+fn a_round_polled_before_the_sleep_is_not_used_when_a_reading_saw_the_sleep_first() {
+    // The same round, with somebody asking for a reading after the machine woke and before the
+    // round was handed in. That reading is what sees the jump, so the look the round itself is
+    // handed in under sees nothing.
+    let (mut resident, clock, machine) = an_agent_awake();
+    let round = a_round(clock.now(), 0, 10 * NANOS_PER_MILLI);
+    clock.advance(20 * NANOS_PER_MILLI as u64);
+    machine.sleep_for(AWAY);
+    clock.advance(NANOS_PER_MILLI as u64);
+
+    refuses_or_holds(resident.read(), &machine);
+    resident.take(&round);
+    clock.advance(NANOS_PER_MILLI as u64);
+    refuses_or_holds(resident.read(), &machine);
+}
+
+#[test]
+fn a_reply_in_flight_across_the_sleep_is_not_used() {
+    // The request leaves, the lid closes, and the reply is read after waking. The source answered
+    // before the sleep, so it describes the clock as it was, and on a counter that stopped the
+    // round trip looks as short as any other.
+    let (mut resident, clock, machine) = an_agent_awake();
+    let sent = clock.now();
+    machine.sleep_for(AWAY);
+    clock.advance(10 * NANOS_PER_MILLI as u64);
+
+    resident.take(&a_round(sent, 0, 10 * NANOS_PER_MILLI));
+    clock.advance(NANOS_PER_MILLI as u64);
+    refuses_or_holds(resident.read(), &machine);
 }
 
 #[test]
@@ -191,7 +253,13 @@ fn a_first_round_after_waking_is_built_from_what_was_measured_after_it() {
     // The sources do answer, over a slower path than before, which is what a network that has just
     // come back looks like. A sample from before the sleep has the narrower interval, because the
     // counter it is aged over never saw the sleep, so a window that still held one would prefer it.
+    //
+    // Somebody asks for a reading first, which is what sees the jump. A round polled before any
+    // look had seen it is refused whole, because nothing can say which side of the sleep it was
+    // measured on, and that costs one poll. This one is polled after.
     let (mut resident, clock, machine) = an_agent_that_slept();
+    refuses_or_holds(resident.read(), &machine);
+    clock.advance(NANOS_PER_MILLI as u64);
 
     let round = a_round(clock.now(), AWAY, 40 * NANOS_PER_MILLI);
     clock.advance(100 * NANOS_PER_MILLI as u64);
