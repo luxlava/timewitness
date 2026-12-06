@@ -21,7 +21,9 @@ on:
 jobs:
   advisories:
     name: the live advisory database
-    runs-on: ubuntu-latest
+    # Our own runner, which the build runs on. It runs on a schedule and by hand, and never on a
+    # pull request.
+    runs-on: [self-hosted, Linux, ci-big-tw]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
