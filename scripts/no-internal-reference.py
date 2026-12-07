@@ -29,6 +29,19 @@ a breach in this file:
 
 A dash is any of the dashes a keyboard or a word processor makes, not the hyphen alone.
 
+A branch name is read as well, wherever one is shown: in the refs a remote lists, and in the first
+line of a merge commit, which repeats the name of the branch it took in. A name is cut into its
+parts at each dash, slash, full stop and underscore, and two more shapes are refused in a part:
+
+  - a number of three or more digits, the first of them not a nought, alone or straight after up
+    to three letters, which names an item of a list kept somewhere else; a version such as v0 or 9
+    is let through, and so is a public name such as sha256 or x25519;
+  - two or more letters with no vowel among them, which is a short token rather than a word.
+
+So a branch is named with a few plain words about the change, and nothing else.
+A branch named before this was read, and still the head of an open pull request, is named in the
+allow file with that reason, and its entry is refused once the remote stops listing it.
+
     scripts/no-internal-reference.py                     every tracked file and every commit message HEAD reaches
     scripts/no-internal-reference.py --rev <commit>      the same, read out of that commit rather than the work tree
     scripts/no-internal-reference.py --repo <path>       the same, over another clone
@@ -99,6 +112,23 @@ SHAPES = [
 ]
 
 
+# The two shapes refused in a part of a branch name, as the docstring above describes them.
+REF_PART_SHAPES = [
+    ("a numbered item", re.compile(r"(?i)^([a-z]{0,3})[1-9][0-9]{2,}$")),
+    ("a short token", re.compile(r"(?i)^[b-df-hj-np-tv-xz]{2,}$")),
+]
+
+# Letters a public name puts before its number in a branch name, besides the standards above: the
+# curves of RFC 7748 and RFC 8032, as in a branch about X25519 or Ed25519.
+REF_STANDARDS = STANDARDS | {"X", "ED"}
+
+# The first line of a merge commit, and the branch it names.
+MERGE_SUBJECTS = [
+    re.compile(r"^Merge pull request #[0-9]+ from (\S+)"),
+    re.compile(r"^Merge (?:remote-tracking )?branch '([^']+)'"),
+]
+
+
 class CouldNotRun(Exception):
     pass
 
@@ -130,6 +160,32 @@ def breaches(text):
     return found
 
 
+def ref_breaches(name):
+    """Each part of a branch or tag name that carries a refused shape, as (what, the part), the
+    ordinary shapes read over the whole name as well."""
+    found = [(what, match) for _, what, match in breaches(name)]
+    for part in re.split(r"[-/._]", name):
+        for what, shape in REF_PART_SHAPES:
+            m = shape.match(part)
+            if m and not (what == "a numbered item" and m.group(1).upper() in REF_STANDARDS and m.group(1)):
+                found.append((what, part))
+    return found
+
+
+def merge_breaches(message):
+    """What the branch a merge commit's first line names carries, read as a branch name. A pull
+    request's line names its owner before a slash, and that is not part of the branch."""
+    first = message.lstrip().splitlines()[0] if message.strip() else ""
+    for subject in MERGE_SUBJECTS:
+        m = subject.match(first)
+        if m:
+            branch = m.group(1)
+            if subject is MERGE_SUBJECTS[0]:
+                branch = branch.split("/", 1)[-1]
+            return ref_breaches(branch)
+    return []
+
+
 def as_text(data):
     """The bytes of a file as text, or None for a file that is not text.
 
@@ -143,8 +199,9 @@ def as_text(data):
     return data.decode("utf-8", "replace")
 
 
-def read_allow(path):
-    """The full commit ids the allow file names, each with its line number."""
+def read_allow(path, kind="commits"):
+    """The full commit ids the allow file names, each with its line number, or with `kind` "refs"
+    the branches it names, as a full ref under refs/heads/, each with its line number."""
     allowed = {}
     try:
         with open(path, encoding="utf-8") as f:
@@ -156,10 +213,17 @@ def read_allow(path):
     for number, line in enumerate(lines, 1):
         if not line.strip() or line.startswith("#"):
             continue
-        sha, _, reason = line.partition(" ")
-        if not re.fullmatch(r"[0-9a-f]{40}", sha) or not reason.strip():
-            raise CouldNotRun(f"{path}:{number} is not a full commit id followed by a reason")
-        allowed[sha] = number
+        name, _, reason = line.partition(" ")
+        if not reason.strip():
+            raise CouldNotRun(f"{path}:{number} names something with no reason")
+        if name.startswith("refs/heads/"):
+            if kind == "refs":
+                allowed[name] = number
+            continue
+        if not re.fullmatch(r"[0-9a-f]{40}", name):
+            raise CouldNotRun(f"{path}:{number} is not a full commit id or a branch, followed by a reason")
+        if kind == "commits":
+            allowed[name] = number
     return allowed
 
 
@@ -242,6 +306,8 @@ def check_repo(repo, allow_path, rev=None):
             continue
         for number, what, match in breaches(parts[i + 1]):
             problems.append(f"the message of {sha[:12]}, line {number}, carries {what}, {match}")
+        for what, match in merge_breaches(parts[i + 1]):
+            problems.append(f"the message of {sha[:12]} merges a branch whose name carries {what}, {match}")
     if messages != len(held):
         raise CouldNotRun(f"read {messages} messages where {head} reaches {len(held)} commits")
     return problems, read, messages
@@ -259,14 +325,28 @@ def check_text(path):
     return [f"line {n} carries {what}, {match}" for n, what, match in breaches(text)]
 
 
-def check_refs(remote, repo):
+def check_refs(remote, repo, allow_path):
     out = git(repo, "ls-remote", "--refs", remote).decode("utf-8", "replace")
     problems = []
+    # A branch named before branch names were read, and still the head of an open pull request, is
+    # named in the allow file with that reason. An entry for a branch the remote no longer lists is
+    # refused, so the excuse goes when the branch does.
+    excused = read_allow(allow_path, "refs")
+    listed = {line.partition("\t")[2] for line in out.splitlines()}
+    for ref, number in excused.items():
+        if ref not in listed:
+            problems.append(f"{ALLOW_NAME}:{number} names {ref}, which {remote} no longer lists")
     for line in out.splitlines():
         _, _, ref = line.partition("\t")
+        if ref in excused:
+            continue
         if ref.startswith("refs/backup/"):
             problems.append(f"{remote} lists {ref}, a copy of somebody's working branch")
-        for _, what, match in breaches(ref):
+        # A branch or a tag is named by whoever made it. Any other ref a host lists, such as the
+        # numbered refs it keeps for each pull request, is named by the host and read whole.
+        named = re.match(r"refs/(?:heads|tags)/(.+)", ref)
+        found = ref_breaches(named.group(1)) if named else [(what, match) for _, what, match in breaches(ref)]
+        for what, match in found:
             problems.append(f"{remote} lists {ref}, which carries {what}, {match}")
     return problems, len(out.splitlines())
 
@@ -403,6 +483,56 @@ def run_self_test():
         git(remote, "update-ref", "refs/heads/a-" + SHORT[0] + "-check", sha)
         if ask("--repo", repo, "--refs", remote) != 1:
             missed.append("a remote listing a branch named with one of the short words was not refused")
+        git(remote, "update-ref", "-d", "refs/heads/a-" + SHORT[0] + "-check")
+
+        # A branch named with plain words passes, a version in it among them, and so do the
+        # numbered refs a host keeps for each pull request. Each other name is refused on its own.
+        plains = ["quick-start-v0-9", "sync-the-key-log", "curve25519-dalek-5-1", "use-sha256-and-x25519"]
+        for plain in ["refs/tags/v0.9.2", "refs/pull/1234/head"] + ["refs/heads/" + p for p in plains]:
+            git(remote, "update-ref", plain, sha)
+        if ask("--repo", repo, "--refs", remote) != 0:
+            missed.append("a remote listing branches with plain names was refused")
+        for seed in [
+            "refs/heads/a-change-" + "1234",
+            "refs/heads/ab" + "123-a-change",
+            "refs/heads/" + "xk" + "-a-change",
+            "refs/heads/" + "Q" + "R-A-CHANGE",
+            "refs/tags/a-change-" + "567",
+        ]:
+            git(remote, "update-ref", seed, sha)
+            if ask("--repo", repo, "--refs", remote) != 1:
+                missed.append(f"a remote listing the branch '{seed}' was not refused")
+            git(remote, "update-ref", "-d", seed)
+
+        # A branch the allow file names is read past while the remote lists it, and the entry is
+        # refused once the remote stops listing it.
+        excused = "refs/heads/a-change-" + "1234"
+        git(remote, "update-ref", excused, sha)
+        with open(allow, "a") as f:
+            f.write(f"{excused} the head of an open pull request\n")
+        if ask("--repo", repo, "--refs", remote) != 0:
+            missed.append("a branch the allow file names was still refused")
+        if ask("--repo", repo) != 0:
+            missed.append("a branch in the allow file stopped the history being read")
+        git(remote, "update-ref", "-d", excused)
+        if ask("--repo", repo, "--refs", remote) != 1:
+            missed.append("an allow entry naming a branch the remote no longer lists was not refused")
+        with open(allow, "w") as f:
+            f.write(f"{sha} a seeded message, published\n")
+
+        # A merge commit's first line names the branch it took in, read the same way.
+        g("commit", "-q", "--allow-empty", "-m", "Merge pull request #7 from someone/a-plain-change")
+        if ask("--repo", repo) != 0:
+            missed.append("a merge naming a branch with a plain name was refused")
+        for line in [
+            "Merge pull request #8 from someone/a-change-" + "1234",
+            "Merge branch '" + "xk" + "-a-change'",
+            "Merge remote-tracking branch 'origin/a-change-" + "1234'",
+        ]:
+            g("commit", "-q", "--allow-empty", "-m", line)
+            if ask("--repo", repo) != 1:
+                missed.append(f"the merge '{line}' was not refused")
+            g("reset", "-q", "--hard", "HEAD~1")
 
     if missed:
         for m in missed:
@@ -443,7 +573,7 @@ def main(argv):
         problems = check_text(target)
         summary = "the text names nothing internal"
     elif mode == "refs":
-        problems, count = check_refs(target, repo)
+        problems, count = check_refs(target, repo, os.path.join(repo, "scripts", ALLOW_NAME))
         summary = f"{count} refs listed by the remote, and none is a working copy or names a machine"
     else:
         if rev:
