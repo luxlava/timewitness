@@ -392,27 +392,38 @@ jobs:
     # that holds every outside contributor's run until somebody here approves it.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux", "ci-big-tw"]') }}
     timeout-minutes: 90
+    env:
+      # The toolchain this job builds with, named by version and set for every step, so what runs on
+      # a shared box moves only when this line does. It is read ahead of rust-toolchain.toml, which
+      # names stable for the rest of the build.
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      # A hosted runner carries rustup and ours does not yet. Where it is missing it goes into this
-      # job's own temporary folder rather than into the runner's home, so nothing is left on a
-      # shared box and the next job starts from what the box has.
+      # Where a runner has no rustup it goes into this job's own temporary folder rather than into
+      # the runner's home, so nothing is left on a shared box. The installer is fetched by version
+      # and held to the digest its publisher gives for that version, read on 2026-12-07, rather than
+      # piped from a script that changes whenever they change it. Nothing here sets a default on the
+      # box, since the toolchain above is named for this job alone.
       - name: Install the toolchain
         run: |
           if ! command -v rustup >/dev/null 2>&1; then
             export RUSTUP_HOME="$RUNNER_TEMP/rustup" CARGO_HOME="$RUNNER_TEMP/cargo"
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-              | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+            init="$RUNNER_TEMP/rustup-init"
+            curl --proto '=https' --tlsv1.2 -sSf -o "$init" \
+              https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
+            echo "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  $init" | sha256sum --check --quiet
+            chmod +x "$init"
+            "$init" -y --no-modify-path --profile minimal --default-toolchain none
             echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
             echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
             echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
             export PATH="$CARGO_HOME/bin:$PATH"
           fi
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc --version
 
       - name: Cache the build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -421,8 +432,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-every-bit-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-every-bit-
+          key: ${{ runner.os }}-cargo-every-bit-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-every-bit-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Build the command line
         run: cargo build --release -p timewitness-cli
