@@ -384,17 +384,15 @@ jobs:
     # own job, because it is several hundred thousand runs of the verifier and the rest of the checks
     # need not wait for it.
     name: every bit of every receipt, with no network
-    # Our own runner, because every hosted minute bills and this job is several hundred thousand
-    # runs of the verifier. The job above stays on a hosted runner: our runner shares its box and
-    # cannot carry the whole build. A pull request from a fork stays hosted too, because this
-    # repository is public and code nobody here has read does not run on a machine of ours. That
-    # line is in the fork's own copy of this file, so it is not the guard. The guard is the setting
-    # that holds every outside contributor's run until somebody here approves it.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux", "ci-big-tw"]') }}
+    # A hosted runner, for every event. This repository is public, so its hosted minutes cost
+    # nothing, and a fork's pull request runs the fork's own copy of this file, which can name any
+    # runner the repository offers. A machine of ours that other work shares is therefore not
+    # offered to this repository at all, and no line here has to be the guard.
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       # The toolchain this job builds with, named by version and set for every step, so what runs on
-      # a shared box moves only when this line does. It is read ahead of rust-toolchain.toml, which
+      # the runner moves only when this line does. It is read ahead of rust-toolchain.toml, which
       # names stable for the rest of the build.
       RUSTUP_TOOLCHAIN: 1.100.1
     steps:
@@ -403,7 +401,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       # Where a runner has no rustup it goes into this job's own temporary folder rather than into
-      # the runner's home, so nothing is left on a shared box. The installer is fetched by version
+      # the runner's home, so nothing is left behind on it. The installer is fetched by version
       # and held to the digest its publisher gives for that version, read on 2026-12-07, rather than
       # piped from a script that changes whenever they change it. Nothing here sets a default on the
       # box, since the toolchain above is named for this job alone.
