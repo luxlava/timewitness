@@ -223,8 +223,9 @@ RULESETS = {
 }
 
 # Branch protection on `main`, as GitHub shows it to anybody.
+REQUIRED_CHECKS = ["build, lint and test", "every bit of every receipt, with no network"]
 PROTECTION = {"enabled": True, "required_status_checks": {"enforcement_level": "everyone",
-                                                         "contexts": ["build, lint and test"]}}
+                                                         "contexts": REQUIRED_CHECKS}}
 
 # How GitHub writes the subject of every token a job here asks for. It names this repository and its
 # owner by number as well as by name, the environment the job entered, the ref the run is from, and
@@ -2246,11 +2247,13 @@ def self_test(need_yaml=False):
     expect("the main ruleset gone", judge_rulesets_present([n for n in RULESETS if "main" not in n]), True)
 
     branch = {"protected": True, "protection": {"enabled": True, "required_status_checks": {
-        "enforcement_level": "everyone", "contexts": ["build, lint and test"]}}}
+        "enforcement_level": "everyone", "contexts": list(REQUIRED_CHECKS)}}}
     expect("main protected", judge_protection(branch), False)
     expect("main unprotected", judge_protection({"protected": False}), True)
     expect("the check held for everyone but administrators", judge_protection({"protected": True, "protection": {
-        "enabled": True, "required_status_checks": {"enforcement_level": "non_admins", "contexts": ["build, lint and test"]}}}), True)
+        "enabled": True, "required_status_checks": {"enforcement_level": "non_admins", "contexts": list(REQUIRED_CHECKS)}}}), True)
+    expect("the sweep check missing", judge_protection({"protected": True, "protection": {
+        "enabled": True, "required_status_checks": {"enforcement_level": "everyone", "contexts": REQUIRED_CHECKS[:1]}}}), True)
     expect("no required check", judge_protection({"protected": True, "protection": {
         "enabled": True, "required_status_checks": {"enforcement_level": "everyone", "contexts": []}}}), True)
 
