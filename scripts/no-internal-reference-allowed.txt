@@ -4,3 +4,11 @@
 # and an entry naming a commit the history does not hold is refused.
 a1356b81b5a47f22c0dd889acab450fa9adc7fd4 a commit message published on main, so it cannot be rewritten; read 2026-11-28
 7a71ffb4c13dc38b28eefc8600cd84aca3ab4d95 the merge commit of pull request 31, whose message repeats it; published on main, so it cannot be rewritten; read 2026-11-28
+0a97f25efb28550275186270996309d7563b08ef a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
+a1295a60e0e5c3b2b25a42f1ebd563aad324d739 a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
+bdc21139fba7ee87474c01174842e89896521ea5 a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
+fc16db31041ec5725b5d12370d8f18ad954ac608 a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
+7cda7e4c1c02d23139cef57203aff10a17e6f60f a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
+520b5ac3327894dcf1f4a729451458415748eb43 a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
+af48020fd7ed53f4a75f44d58e4985c856f5fec0 a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
+8cc897bc30ee9f6fce0d04704df0c2c0b325dd2b a merge commit whose first line names the branch it took in; published on main, so it cannot be rewritten; read 2026-12-07
