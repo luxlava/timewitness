@@ -13,6 +13,7 @@ mod common;
 use common::World;
 use timewitness_clock::model::ClockModel;
 use timewitness_clock::monotonic::TestClock;
+use timewitness_clock::sample::RejectedExchange;
 use timewitness_clock::MonotonicClock;
 use timewitness_core::time::{Nanos, NANOS_PER_SEC};
 use timewitness_core::{MonotonicNanos, Validity};
@@ -129,6 +130,77 @@ fn a_clock_moved_by_something_else_refuses_until_it_has_measured_again() {
         Validity::Valid
     );
     assert!(model.read().is_ok());
+}
+
+#[test]
+fn a_jump_nobody_can_explain_throws_away_what_was_measured_and_claims_no_resume() {
+    // A platform with one counter cannot tell a sleep from a step, so it gets the sleep's handling
+    // of the samples and the step's account of what happened.
+    let (mut model, clock, world) = synchronised();
+    let before = model.generations();
+    let one_source_short = common::arithmetic_policy().min_sources - 1;
+
+    let moved: Nanos = 600 * NANOS_PER_SEC;
+    model.note_unexplained_jump(moved);
+
+    let refusal = model
+        .read()
+        .expect_err("a jump refuses until the clock is measured again");
+    assert_eq!(refusal.validity, Validity::SystemClockStepped { by: moved });
+    assert_eq!(model.generations(), before, "nothing measured a resume");
+
+    // The same two sources short of a round that `a_sleep_throws_away_everything_measured_before_it`
+    // uses. Had the windows survived there would be enough.
+    clock.advance_seconds(1);
+    for (i, path) in common::four_honest_sources().iter().take(2).enumerate() {
+        clock.advance((i as u64 + 1) * 1_000_000);
+        model.ingest(&world.exchange(path, clock.now()));
+    }
+    assert_eq!(
+        model.synchronise(),
+        Validity::InsufficientSources {
+            present: 2,
+            required: one_source_short + 1
+        },
+        "the samples taken before the jump have to be gone, not merely ignored"
+    );
+
+    // And a full round brings it back.
+    clock.advance_seconds(1);
+    assert_eq!(
+        poll_and_synchronise(&mut model, &world, &clock),
+        Validity::Valid
+    );
+    assert!(model.read().is_ok());
+}
+
+#[test]
+fn an_exchange_that_left_before_a_sleep_is_refused_after_it() {
+    // A poll is handed in after it is done, so an exchange can leave before the sleep and arrive
+    // after the model has been told of it. Emptying the windows would only make room for it.
+    for interrupt in [
+        (|m: &mut ClockModel| m.note_resume()) as fn(&mut ClockModel),
+        |m: &mut ClockModel| m.note_unexplained_jump(600 * NANOS_PER_SEC),
+    ] {
+        let (mut model, clock, world) = synchronised();
+        let path = &common::four_honest_sources()[0];
+        let left = clock.now();
+        clock.advance(1_000_000);
+        interrupt(&mut model);
+        assert_eq!(
+            model.ingest(&world.exchange(path, left)),
+            Some(RejectedExchange::BeforeTheLastInterruption)
+        );
+        assert_eq!(model.ingest(&world.exchange(path, clock.now())), None);
+    }
+
+    // An attributed step leaves the samples alone, so it leaves this alone as well.
+    let (mut model, clock, world) = synchronised();
+    let path = &common::four_honest_sources()[0];
+    let left = clock.now();
+    clock.advance(1_000_000);
+    model.note_system_clock_step(NANOS_PER_SEC);
+    assert_eq!(model.ingest(&world.exchange(path, left)), None);
 }
 
 #[test]

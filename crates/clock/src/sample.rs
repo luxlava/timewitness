@@ -50,6 +50,10 @@ pub enum RejectedExchange {
     /// The request is stamped as having left before this model started, so there is no anchor to
     /// measure it against.
     BeforeTheModelStarted,
+    /// The request is stamped as leaving before the machine last slept, or before its timekeeping
+    /// last jumped in a way nothing could explain, so it measured a clock the model has since
+    /// stopped trusting.
+    BeforeTheLastInterruption,
 }
 
 impl core::fmt::Display for RejectedExchange {
@@ -69,6 +73,10 @@ impl core::fmt::Display for RejectedExchange {
             Self::HomeBeforeItLeft => "the reply is stamped as arriving before the request left",
             Self::BeforeTheModelStarted => {
                 "the request is stamped as leaving before this model started"
+            }
+            Self::BeforeTheLastInterruption => {
+                "the request is stamped as leaving before this machine last slept or its \
+                 timekeeping last jumped"
             }
         })
     }

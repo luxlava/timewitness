@@ -176,6 +176,10 @@ pub struct ClockModel {
     generations: Generations,
     suspended_since_sync: bool,
     stepped_since_sync: Option<Nanos>,
+    /// The counter mark at which the model last threw away what it had measured, after a sleep or
+    /// a jump nothing could explain. An exchange that went out before it is refused. See
+    /// `forget_what_was_measured`.
+    measuring_from: MonotonicNanos,
     leap_watch: Option<LeapWatch>,
     scheduling_allowance: Nanos,
     forced: Option<Validity>,
@@ -209,6 +213,7 @@ impl ClockModel {
             generations: Generations::default(),
             suspended_since_sync: false,
             stepped_since_sync: None,
+            measuring_from: mono,
             leap_watch: None,
             scheduling_allowance,
             forced: None,
@@ -283,7 +288,7 @@ impl ClockModel {
     /// Returns why the exchange was not taken, or `None` where it was. A reply the source's own two
     /// timestamps contradict, a timestamp outside the range the arithmetic carries, an uncertainty
     /// no clock can have, a reply stamped as home before the request left, or a request stamped
-    /// before this model existed: each is refused here rather than reduced to something usable, so
+    /// before this model existed or before the last sleep it was told of: each is refused here rather than reduced to something usable, so
     /// it never becomes a sample and never becomes a source. A poller that wants to count how often
     /// a source answers badly reads this; one that does not can ignore it, and the sample is gone
     /// either way.
@@ -297,6 +302,9 @@ impl ClockModel {
         }
         if exchange.mono_t1 < self.origin.mono {
             return Some(RejectedExchange::BeforeTheModelStarted);
+        }
+        if exchange.mono_t1 < self.measuring_from {
+            return Some(RejectedExchange::BeforeTheLastInterruption);
         }
         let local_t1 = self.origin.raw_at(exchange.mono_t1);
         let local_t4 = self.origin.raw_at(exchange.mono_t4);
@@ -321,10 +329,28 @@ impl ClockModel {
     pub fn note_resume(&mut self) {
         self.generations.resume = self.generations.resume.saturating_add(1);
         self.suspended_since_sync = true;
+        self.forget_what_was_measured();
+    }
+
+    /// Throw away every sample and every point of the fitted line, and refuse any exchange that
+    /// went out before now.
+    ///
+    /// The previous synchronisation is kept, so a receipt can still say what it was, but nothing
+    /// reads from it: both callers set a flag that refuses until a new round has replaced it.
+    ///
+    /// Emptying the windows is not enough on its own. A poll runs outside the agent's lock and is
+    /// handed in afterwards, so a round can be polled before the machine sleeps and arrive after
+    /// the sleep has been seen, and a reply can be in flight across the sleep itself. Either one
+    /// would land in the empty windows and the next round would be built from it. So the counter
+    /// mark is kept as well, and `ingest` refuses any exchange that left before it. Refusing an
+    /// exchange that left a moment before the look, with the machine awake throughout, costs one
+    /// more poll and nothing else.
+    fn forget_what_was_measured(&mut self) {
         for w in self.windows.values_mut() {
             w.clear();
         }
         self.history.clear();
+        self.measuring_from = self.measuring_from.max(self.clock.now());
     }
 
     /// Record that something other than this agent moved the machine's clock.
@@ -342,6 +368,25 @@ impl ClockModel {
     ///
     /// Detecting the step belongs to the platform layer; acting on it belongs here.
     pub fn note_system_clock_step(&mut self, by: Nanos) {
+        self.stepped_since_sync = Some(by);
+    }
+
+    /// Record that the machine's timekeeping jumped and this platform cannot say why.
+    ///
+    /// A platform that keeps only one counter sees the system clock move against it and cannot tell
+    /// a sleep from a clock being set. Handled as a step, a sleep keeps every sample taken before
+    /// it, and on a counter that stopped while the machine was away none of those samples was aged
+    /// over the sleep. The first synchronisation after waking can then build its interval from them
+    /// and stand behind an interval that is out by however long the machine slept. Handled as a
+    /// sleep, a step costs one more poll. Only one of those mistakes is safe to make.
+    ///
+    /// So everything measured before the jump is thrown away, as it is for a sleep, and the model
+    /// refuses until it has measured the clock again. The interval it then signs is built only from
+    /// exchanges taken after the jump, so whatever the sleep did to the local clock is inside the
+    /// offset those exchanges measure. The resume generation is not raised, because a resume is not
+    /// what was measured, and the refusal names the jump it saw.
+    pub fn note_unexplained_jump(&mut self, by: Nanos) {
+        self.forget_what_was_measured();
         self.stepped_since_sync = Some(by);
     }
 

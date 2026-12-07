@@ -56,8 +56,9 @@ pub struct Interruptions {
     ///
     /// False where this platform keeps only one counter. The machine's timekeeping jumped, the jump
     /// is in `clock_moved`, and whether it was a sleep or a clock being set is not something this
-    /// build can answer. The agent refuses either way and does not raise its resume generation,
-    /// because it cannot say that a resume is what happened.
+    /// build can answer. The agent refuses either way, throws away what it measured before the
+    /// jump in case it was a sleep, and does not raise its resume generation, because it cannot say
+    /// that a resume is what happened.
     pub attributed: bool,
 }
 
