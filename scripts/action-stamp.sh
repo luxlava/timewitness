@@ -161,7 +161,7 @@ labels=""
 if [ -n "$image" ]; then
     labels="--label org.opencontainers.image.created.bounded.earliest=$earliest"
     labels="$labels --label org.opencontainers.image.created.bounded.latest=$latest"
-    labels="$labels --label ai.fountech.timewitness.receipt=$receipt_base64"
+    labels="$labels --label com.luxlava.timewitness.receipt=$receipt_base64"
     echo "labels=$labels" >> "${GITHUB_OUTPUT:-/dev/null}"
 fi
 
