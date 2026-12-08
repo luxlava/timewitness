@@ -232,7 +232,8 @@ jobs:
         # The Action writes the receipt under com.luxlava.timewitness.receipt from v0.9.3 and wrote it
         # under ai.fountech.timewitness.receipt up to v0.9.2. The reader takes the new label first and
         # the old one where the new one is not there, and the verifier built above is handed what it
-        # reads off an image carrying the old label alone, a receipt the Action wrote at v0.4.
+        # reads off labels as docker inspect prints them for an image carrying the old label alone,
+        # holding a receipt the Action wrote at v0.4. No image is built.
         run: python3 scripts/receipt-from-image-labels.py --self-test --verifier target/debug/timewitness
 
       - name: The limitation list, on the surfaces this commit ships

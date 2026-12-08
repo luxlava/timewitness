@@ -13,9 +13,12 @@ The labels are read as a JSON object of names and values, which is what `docker 
 
 Two names carry the receipt. From v0.9.3 the Action writes it under com.luxlava.timewitness.receipt.
 Up to and including v0.9.2 it wrote it under ai.fountech.timewitness.receipt, and an image labelled
-then carries that name for as long as the image is kept. So the new name is read first and the old
+then carries that name for as long as the image is kept. So, the new name is read first and the old
 one only where the new one is not there, and an image labelled by any release still gives back its
-receipt. Where both are there the new one is taken, and the old one is not read at all.
+receipt. Where both are there the new one is taken, and the old one is not read at all. A new label
+that is there and carries nothing, or carries something that is not base64, is refused rather than
+passed over for the old one: the Action never writes one, so an image carrying one was changed after
+it was labelled, and the reader stops there rather than guess which label to believe.
 """
 
 import base64
