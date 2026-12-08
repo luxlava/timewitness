@@ -298,6 +298,19 @@ pin, so read that file at `v0.9.2` rather than here: an input added on `main` re
 with the release after it. `deadline` arrived in `v0.2`, so a workflow pinned to `@v0.1` that sets it
 gets a warning from GitHub and no deadline.
 
+Where `image` is set, the receipt goes on the image as a label, base64, for the build that owns the
+image to apply. From `v0.9.3` the label is `com.luxlava.timewitness.receipt`, and that is the one to
+read. An image labelled by `v0.9.2` or an earlier release carries the receipt under
+`ai.fountech.timewitness.receipt` instead, and keeps it there for as long as the image is kept, so
+read the old label where the new one is not there. `scripts/receipt-from-image-labels.py` reads them
+in that order and writes the receipt out, and the receipt is then checked like any other:
+
+```sh
+docker inspect --format '{{json .Config.Labels}}' your-image \
+  | python3 scripts/receipt-from-image-labels.py a-receipt.cbor
+timewitness verify a-receipt.cbor --subject the-thing-it-stamps
+```
+
 From `v0.9`, on a public repository, the Action also asks the app to publish the receipt at a page of
 its own, timewitness.dev/r/ followed by the receipt's sha-256, and prints that address in the log and
 the summary when the app takes it. Where the app does not take it, as while publishing is paused,

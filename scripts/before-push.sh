@@ -347,6 +347,7 @@ step "Nothing in it names how the work is organised" bash -c "python3 scripts/no
 step "The guards are written to the contract" bash -c "bash scripts/guard-lint.sh --self-test && bash scripts/guard-lint.sh scripts"
 step "The hook's steps are this file's" bash -c "node scripts/steps-match.mjs --self-test && node scripts/steps-match.mjs"
 step "The Action gives a receipt a page only where it should" bash scripts/action-publish.sh --self-test
+step "An image labelled by any release gives back its receipt" python3 scripts/receipt-from-image-labels.py --self-test --verifier target/debug/timewitness
 # CI runs this on the tree route, because it grades a commit and the served page is not in one. Here
 # the sibling checkout is on disk, so the same script compares all three and this machine is the one
 # place that catches a markdown change before it ships without the site copy beside it. Strictly more

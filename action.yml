@@ -163,7 +163,8 @@ outputs:
   labels:
     description: >-
       Container image label arguments carrying the receipt, for the build that owns the image to
-      apply. Empty unless `image` was set.
+      apply. Empty unless `image` was set. The receipt goes under com.luxlava.timewitness.receipt,
+      base64; up to v0.9.2 it went under ai.fountech.timewitness.receipt.
     value: ${{ steps.stamp.outputs.labels }}
 
 runs:
